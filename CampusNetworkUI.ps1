@@ -372,8 +372,18 @@ function Append-NewOutput {
     }
     foreach ($line in ($new -split "`r?`n")) {
         $t = $line.TrimEnd()
-        # 「继续盯着」模式下 Read-Host 会把喂进去的那个 y 回显到输出里（每轮一行），别让它刷屏
-        if ($t -and $t -notmatch '^\s*y\s*$') { Add-LogLine ('[{0}] {1}' -f $Tag, $t) }
+        if (-not $t) { continue }
+        # 「继续盯着」模式下 Read-Host 会把喂进去的那个 y 回显出来（每轮一行），别让它刷屏
+        if ($t -match '^\s*y\s*$') { continue }
+        # 探测表 / 测速结果不进日志（用户 2026-09-19 要求：盯着时每轮一张表会把日志淹掉）。
+        # 原始输出**始终完整**留在 logs\redial-*.out.txt，要看去那个文件。
+        # 结论类（好了喵 / 找到好出口 / 已达标 / 拨号失败）照常显示 —— 那是状态不是表格。
+        if ($t -match '^\s*Try Url\b') { continue }
+        if ($t -match '^\s*-{2,}\s+-{2,}') { continue }
+        if ($t -match '^\s*\d+\s+https?://') { continue }
+        if ($t -match 'Campus exit probe passed') { continue }
+        if ($t -match '测速结果：') { continue }
+        Add-LogLine ('[{0}] {1}' -f $Tag, $t)
     }
 }
 

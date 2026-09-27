@@ -284,38 +284,37 @@ function Test-OneExit {
         $egress = Get-EgressSource -Timeout $TimeoutSeconds
         $detail = @($r.Rows | ForEach-Object { '{0} {1} {2}ms' -f $_.Host, $(if ($_.Ok) { 'ok' } else { 'FAIL' }), $_.Ms }) -join '  '
 
-        # 网速：先用源地址证明这次测量确实钉在这个出口上，再谈"它有多快"。
-        # （路由表/钉路由只是手段，curl 的 %{local_ip} 才是真相 —— 源地址都不对，Mbps 就是别人的。）
+        # 网速：**不管探测/源地址过没过都要测**（用户 2026-09-19：两个都要测）。
         $mbps = $null
         $speedNote = ''
-        if ($egress -ne $ExpectIp) {
-            $speedNote = '出口源地址不符，跳过测速'
+        $speedIps = @(Resolve-SpeedHostIpv4)
+        if ($speedIps.Count -eq 0) {
+            $speedNote = '测速主机解析不出 IPv4'
         }
         else {
-            $speedIps = @(Resolve-SpeedHostIpv4)
-            if ($speedIps.Count -eq 0) {
-                $speedNote = '测速主机解析不出 IPv4'
+            $got = @()
+            foreach ($ip in $speedIps) {
+                if (Add-Steer -Address $ip -InterfaceIndex $InterfaceIndex -NextHop $NextHop) { $got += $ip }
+            }
+            # 记进 $installed：外层 finally 一定会清（哪怕测速抛异常）
+            $installed = @($installed) + $got
+            if ($got.Count -ne $speedIps.Count) {
+                $speedNote = '测速主机的引导路由没装全'
             }
             else {
-                $got = @()
-                foreach ($ip in $speedIps) {
-                    if (Add-Steer -Address $ip -InterfaceIndex $InterfaceIndex -NextHop $NextHop) { $got += $ip }
+                try {
+                    $m = Measure-XidianBandwidth
+                    if ($m.Succeeded) { $mbps = [Math]::Round($m.Mbps, 2); $speedNote = $m.Note }
+                    elseif ($m.Bytes -le 0) { $speedNote = '测速服务器 0 字节（这条出口到它取不到数据）' }
+                    else { $speedNote = $m.Note }
                 }
-                # 记进 $installed：外层 finally 一定会清（哪怕测速抛异常）
-                $installed = @($installed) + $got
-                if ($got.Count -ne $speedIps.Count) {
-                    $speedNote = '测速主机的引导路由没装全'
-                }
-                else {
-                    try {
-                        $m = Measure-XidianBandwidth
-                        if ($m.Succeeded) { $mbps = [Math]::Round($m.Mbps, 2); $speedNote = $m.Note }
-                        elseif ($m.Bytes -le 0) { $speedNote = '测速服务器 0 字节（这条出口到它取不到数据）' }
-                        else { $speedNote = $m.Note }
-                    }
-                    catch { $speedNote = ('测速异常：{0}' -f $_.Exception.Message) }
-                }
+                catch { $speedNote = ('测速异常：{0}' -f $_.Exception.Message) }
             }
+        }
+        if ($egress -ne $ExpectIp) {
+            # 不阻止测速，但必须说清：源地址都没对上 → 钉路由可能没生效，这个数可能不属于这条出口。
+            $suffix = '；且出口源地址不符（这个网速可能不是这条出口的）'
+            $speedNote = if ($speedNote) { $speedNote + $suffix } else { $suffix.TrimStart([char]'；') }
         }
 
         return [pscustomobject]@{
