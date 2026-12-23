@@ -11,9 +11,13 @@ internal static class Win32Native
     public const uint ScClose = 0xF060;
     public const uint MfEnabled = 0x00000000;
     public const uint MfGrayedDisabled = 0x00000003;
+    public const int WmNcActivate = 0x0086;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool AttachConsole(int dwProcessId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern IntPtr DefWindowProcW(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);

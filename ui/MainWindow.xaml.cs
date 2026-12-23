@@ -64,7 +64,26 @@ public partial class MainWindow : FluentWindow
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
         _timer.Tick += async (_, _) => await OnTimerTickAsync();
 
+        SourceInitialized += MainWindow_SourceInitialized;
         Loaded += MainWindow_Loaded;
+    }
+
+    private void MainWindow_SourceInitialized(object? sender, EventArgs e)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        HwndSource.FromHwnd(hwnd)?.AddHook(WndProcHook);
+    }
+
+    private static IntPtr WndProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == Win32Native.WmNcActivate)
+        {
+            // Keep the native DWM backdrop (Acrylic / Mica / Tabbed) in its active appearance
+            // even when the window loses focus, avoiding the opaque white/gray unfocused fallback.
+            handled = true;
+            return Win32Native.DefWindowProcW(hwnd, msg, new IntPtr(1), lParam);
+        }
+        return IntPtr.Zero;
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
