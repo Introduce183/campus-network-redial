@@ -235,6 +235,26 @@ public sealed class FluentRevealController
             _cornerRadius = cornerRadius;
             _phaseOffset = phaseOffset;
             IsHitTestVisible = false;
+            _target.IsVisibleChanged += OnTargetIsVisibleChanged;
+            if (!_target.IsVisible)
+            {
+                Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void OnTargetIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (!_target.IsVisible)
+            {
+                _localPoint = null;
+                _wasLit = false;
+                Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                Visibility = Visibility.Visible;
+            }
+            InvalidateVisual();
         }
 
         public void UpdateMouse(Point? windowPos)

@@ -1,9 +1,9 @@
 {
-  "version": "2.0.2",
-  "tag": "v2.0.2",
+  "version": "2.0.3",
+  "tag": "v2.0.3",
   "asset": "CampusNetwork.exe",
-  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.0.2/CampusNetwork.exe",
-  "size": 8238460,
-  "sha256": "d967f815660f83155e490292a4734cf9e2ca9b0b13ecd5b696253b7fadfa2dcb",
-  "notes": "新增标题右侧「检查更新」：自动检测 GitHub 最新版并下载校验替换重启（支持国内镜像回退）"
+  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.0.3/CampusNetwork.exe",
+  "size": 8242556,
+  "sha256": "c742080b24b8d36bf2b9c1660ea1b75184e504159069b89b0e4da69c30f2d466",
+  "notes": "修复切换到游戏模式后左下角残留正常模式「开始重拨」流光边框"
 }
