@@ -7,21 +7,32 @@ echo   Both-Exit Compare Test
 echo   Tests the dial-up exit AND the Wi-Fi exit
 echo ==============================================
 echo.
-echo Needs administrator rights (it adds and removes
-echo /32 host routes to pin the probe to one exit at a
-echo time), so a UAC prompt appears now.
-echo.
-echo After you accept it, the test runs in a NEW window:
-echo press Enter there to test both exits once, as many
-echo times as you like. Type q and Enter to quit.
+
+net session >nul 2>&1
+if "%ERRORLEVEL%"=="0" (
+    echo Running with administrator rights in this window.
+) else (
+    echo Needs administrator rights ^(it adds and removes
+    echo /32 host routes to pin the probe to one exit at a
+    echo time^), so a UAC prompt will appear now.
+    echo.
+    echo After you accept it, the test runs in an elevated
+    echo window; press Enter there to test both exits, or
+    echo type q and Enter to quit.
+)
 echo.
 echo Results are also appended to logs\exit-compare.log
 echo.
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Test-BothExits.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Test-BothExits.ps1" %*
+set "CODE=%ERRORLEVEL%"
 
 echo.
-echo If a UAC prompt was accepted, the test is now running in
-echo its own window. If you declined it, nothing was changed.
+if "%CODE%"=="0" (
+    echo Both-Exit Compare Test finished.
+) else (
+    echo Both-Exit Compare Test exited with code %CODE%.
+)
 echo.
 pause
+exit /b %CODE%

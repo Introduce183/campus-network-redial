@@ -8,5 +8,11 @@ logs/
 # 桌面快捷方式
 *.lnk
 
-# 编译产物（build.ps1 生成；源码是 host.cs，产物不入库）
+# 编译产物（build.ps1 生成；产物不入库）
 CampusNetwork.exe
+CampusNetwork.exe.new
+CampusNetwork.exe.old
+ui/bin/
+ui/obj/
+ui-web/node_modules/
+ui-web/dist/

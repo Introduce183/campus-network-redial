@@ -28,8 +28,12 @@ static class Program
     const string UiScript = "CampusNetworkUI.ps1";
     const string VersionFile = ".version";
     const string ResourcePrefix = "scripts.";
+    const string GuiMutexName = @"Local\CampusNetworkRedialGui";
+    const string GuiWindowTitle = "校园网网络管理器";
     const int AttachParentProcess = -1;
+    const int SwRestore = 9;
     const uint MbIconError = 0x00000010;
+    const uint MbIconInformation = 0x00000040;
 
     // 打进 exe 的资源**不写死**：用 "scripts." 前缀扫一遍就行。
     // 这样以后增删文件（比如加 app.ico）不用改 host.cs，哈希核对也自动覆盖新文件。
@@ -39,6 +43,15 @@ static class Program
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
+
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hWnd);
 
     static int Main(string[] args)
     {
@@ -51,16 +64,41 @@ static class Program
                     : DefaultExtractDir();
                 Extract(target, true);
                 Say("脚本已导出到：" + target + Environment.NewLine +
-                    string.Join(Environment.NewLine, ListNames(target)));
+                    string.Join(Environment.NewLine, ListNames(target)),
+                    "校园网网络管理器：导出脚本");
                 return 0;
             }
 
-            string dir = Extract(DefaultExtractDir(), false);
-            return RunUi(Path.Combine(dir, UiScript));
+            // 单实例互斥体：覆盖整个 GUI 生命周期，防止双开界面破坏模式互斥与日志写入。
+            using (var guiMutex = new Mutex(false, GuiMutexName))
+            {
+                bool owned = false;
+                try { owned = guiMutex.WaitOne(0); }
+                catch (AbandonedMutexException) { owned = true; }
+
+                if (!owned)
+                {
+                    ActivateExistingGui();
+                    return 0;
+                }
+
+                try
+                {
+                    string dir = Extract(DefaultExtractDir(), false);
+                    return RunUi(Path.Combine(dir, UiScript));
+                }
+                finally
+                {
+                    if (owned)
+                    {
+                        try { guiMutex.ReleaseMutex(); } catch { }
+                    }
+                }
+            }
         }
         catch (Exception ex)
         {
-            string log = Path.Combine(DefaultExtractDir(), "host-error.log");
+            string log = Path.Combine(DefaultExtractDir(), "logs", "host-error.log");
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(log));
@@ -76,6 +114,24 @@ static class Program
                 "校园网网络管理器：启动失败", MbIconError);
             return 1;
         }
+    }
+
+    static void ActivateExistingGui()
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            IntPtr hwnd = FindWindowW(null, GuiWindowTitle);
+            if (hwnd != IntPtr.Zero)
+            {
+                ShowWindow(hwnd, SwRestore);
+                SetForegroundWindow(hwnd);
+                return;
+            }
+            Thread.Sleep(150);
+        }
+        MessageBoxW(IntPtr.Zero,
+            "校园网网络管理器已经在运行了。",
+            GuiWindowTitle, MbIconInformation);
     }
 
     static bool IsArg(string value, string expected)
@@ -95,16 +151,23 @@ static class Program
         return lines.ToArray();
     }
 
-    static void Say(string text)
+    static void Say(string text, string title)
     {
-        // winexe 子系统没有自己的控制台：借父进程的用（从 cmd/PowerShell 里调用时可读）。
-        AttachConsole(AttachParentProcess);
-        try
+        // winexe 子系统没有自己的控制台：先尝试借父进程的控制台（并按控制台实际代码页编码，避免 CP936 乱码）。
+        // 若跨 UAC 提权导致 AttachConsole 失败且 stdout 未重定向，则退回弹窗提示，避免静默无输出。
+        bool attached = AttachConsole(AttachParentProcess);
+        if (attached || Console.IsOutputRedirected)
         {
-            Console.SetOut(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
+            try
+            {
+                Encoding enc = Console.OutputEncoding;
+                Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), enc) { AutoFlush = true });
+                Console.WriteLine(text);
+                return;
+            }
+            catch { }
         }
-        catch { }
-        Console.WriteLine(text);
+        MessageBoxW(IntPtr.Zero, text, title, MbIconInformation);
     }
 
     static string DefaultExtractDir()
@@ -245,6 +308,7 @@ static class Program
                     File.WriteAllBytes(path, kv.Value);
                     try { File.SetAttributes(path, FileAttributes.ReadOnly); } catch { }
                 }
+                // 写入当前资源指纹，方便排查部署版本。
                 File.WriteAllText(Path.Combine(dir, VersionFile), VersionOf(scripts), Encoding.ASCII);
                 return dir;
             }
@@ -264,9 +328,15 @@ static class Program
             throw new FileNotFoundException("界面脚本不见了（解压失败）：" + scriptPath);
         }
 
-        var psi = new ProcessStartInfo("powershell.exe")
+        string psExe = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        if (!File.Exists(psExe))
         {
-            Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\"",
+            psExe = "powershell.exe";
+        }
+
+        var psi = new ProcessStartInfo(psExe)
+        {
+            Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -HostedByExe",
             UseShellExecute = false,
             CreateNoWindow = true,          // 不闪控制台
             WorkingDirectory = Path.GetDirectoryName(scriptPath),

@@ -45,21 +45,24 @@ function Get-DibBytes {
     }
     finally { $Bmp.UnlockBits($data) }
 
+    $xorSize = $w * $h * 4
+    $maskRowBytes = [int][Math]::Ceiling($w / 32.0) * 4
+    $maskSize = $maskRowBytes * $h
+
     $ms = New-Object System.IO.MemoryStream
     $bw = New-Object System.IO.BinaryWriter($ms)
     try {
-        $bw.Write([uint32]40)                 # biSize
-        $bw.Write([int32]$w)                  # biWidth
-        $bw.Write([int32]($h * 2))            # biHeight = 2×（XOR + AND）
-        $bw.Write([uint16]1)                  # biPlanes
-        $bw.Write([uint16]32)                 # biBitCount
-        $bw.Write([uint32]0)                  # biCompression = BI_RGB
-        $bw.Write([int32]($w * $h * 4))       # biSizeImage
+        $bw.Write([uint32]40)                      # biSize
+        $bw.Write([int32]$w)                       # biWidth
+        $bw.Write([int32]($h * 2))                 # biHeight = 2×（XOR + AND）
+        $bw.Write([uint16]1)                       # biPlanes
+        $bw.Write([uint16]32)                      # biBitCount
+        $bw.Write([uint32]0)                       # biCompression = BI_RGB
+        $bw.Write([int32]($xorSize + $maskSize))   # biSizeImage（XOR + AND 掩码总字节数）
         $bw.Write([int32]0); $bw.Write([int32]0)
         $bw.Write([uint32]0); $bw.Write([uint32]0)
         for ($y = $h - 1; $y -ge 0; $y--) { $bw.Write($raw, $y * $stride, $w * 4) }
-        $maskRowBytes = [int][Math]::Ceiling($w / 32.0) * 4
-        $bw.Write((New-Object byte[] ($maskRowBytes * $h)), 0, ($maskRowBytes * $h))
+        $bw.Write((New-Object byte[] $maskSize), 0, $maskSize)
         $bw.Flush()
         return $ms.ToArray()
     }
@@ -82,7 +85,13 @@ try {
             $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
             $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
             $g.Clear([System.Drawing.Color]::Transparent)
-            $g.DrawImage($src, 0, 0, 512, 512)
+            # 按原图宽高比等比缩放居中，避免非正方形源图被拉伸变形
+            $scale = [Math]::Min(512.0 / $src.Width, 512.0 / $src.Height)
+            $drawW = [int][Math]::Max(1, [Math]::Round($src.Width * $scale))
+            $drawH = [int][Math]::Max(1, [Math]::Round($src.Height * $scale))
+            $drawX = [int][Math]::Floor((512 - $drawW) / 2.0)
+            $drawY = [int][Math]::Floor((512 - $drawH) / 2.0)
+            $g.DrawImage($src, $drawX, $drawY, $drawW, $drawH)
         }
         finally { $g.Dispose() }
 
@@ -107,16 +116,18 @@ try {
         $frames = @()
         foreach ($s in $sizes) {
             $bmp = New-Object System.Drawing.Bitmap($s, $s, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
             try {
-                $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-                $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-                $g.Clear([System.Drawing.Color]::Transparent)
-                $g.DrawImage($master, 0, 0, $s, $s)
+                $g = [System.Drawing.Graphics]::FromImage($bmp)
+                try {
+                    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                    $g.Clear([System.Drawing.Color]::Transparent)
+                    $g.DrawImage($master, 0, 0, $s, $s)
+                }
+                finally { $g.Dispose() }
+                $frames += , @{ Size = $s; Bytes = (Get-DibBytes -Bmp $bmp) }
             }
-            finally { $g.Dispose() }
-            $frames += , @{ Size = $s; Bytes = (Get-DibBytes -Bmp $bmp) }
-            $bmp.Dispose()
+            finally { $bmp.Dispose() }
         }
     }
     finally { $master.Dispose() }
@@ -152,8 +163,10 @@ try {
     Write-Output ("写出：{0}   {1} 字节" -f $Out, (Get-Item -LiteralPath $Out).Length)
     foreach ($s in $sizes) {
         $one = New-Object System.Drawing.Icon($Out, (New-Object System.Drawing.Size($s, $s)))
-        Write-Output ("     取 {0,3}×{0,-3} → 实得 {1}×{2}" -f $s, $one.Width, $one.Height)
-        $one.Dispose()
+        try {
+            Write-Output ("     取 {0,3}×{0,-3} → 实得 {1}×{2}" -f $s, $one.Width, $one.Height)
+        }
+        finally { $one.Dispose() }
     }
     Write-Output ("默认尺寸 {0}×{1} ✓" -f $ico.Width, $ico.Height)
 }

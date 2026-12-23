@@ -9,7 +9,7 @@
 两个大模式（互斥，不能同时跑 —— 两边都会抢 rasdial）：
 
   1. **正常重拨模式** = `Redial-UntilCampusReady.ps1`
-       重新拨号，直到三轮探测确认拿到好出口；运行方式三选一（普通重拨 / 只测当前出口 / 高速模式）。
+       重新拨号，直到三轮探测确认拿到好出口；运行方式二选一（普通重拨 / 高速模式；普通重拨支持勾选「继续盯着」）。
        它的输出会实时显示在下面日志区（同一次运行的完整输出另外留一份在 logs\redial-*.out.txt）。
 
   2. **游戏模式** = `Switch-NetworkPath.ps1`（常驻管理器）
@@ -27,7 +27,9 @@
 #>
 
 [CmdletBinding()]
-param()
+param(
+    [switch]$HostedByExe
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -35,11 +37,60 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
+# Win32 辅助：单实例窗口激活 + 标题栏关闭按钮控制
+Add-Type -Namespace Win32 -Name Frame -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetSystemMenu(IntPtr hWnd, bool bRevert);
+[DllImport("user32.dll")] public static extern bool EnableMenuItem(IntPtr hMenu, uint uIDEnableItem, uint uEnable);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+public static void SetCloseEnabled(IntPtr hwnd, bool enabled) {
+    IntPtr menu = GetSystemMenu(hwnd, false);
+    if (menu == IntPtr.Zero) return;
+    // MF_BYCOMMAND=0；MF_GRAYED(0x1)|MF_DISABLED(0x2)=0x3；SC_CLOSE=0xF060
+    EnableMenuItem(menu, 0xF060, enabled ? 0u : 0x3u);
+}
+'@
+
+# 单实例互斥体（直接以 .ps1 启动时由本脚本持有；通过 CampusNetwork.exe 启动时由宿主进程全程持有）
+$script:GuiMutex = $null
+$script:GuiMutexOwned = $false
+if (-not $HostedByExe) {
+    $script:GuiMutex = [System.Threading.Mutex]::new($false, 'Local\CampusNetworkRedialGui')
+    try {
+        $script:GuiMutexOwned = $script:GuiMutex.WaitOne(0)
+    }
+    catch [System.Threading.AbandonedMutexException] {
+        $script:GuiMutexOwned = $true
+    }
+    if (-not $script:GuiMutexOwned) {
+        $activated = $false
+        for ($i = 0; $i -lt 6; $i++) {
+            $hwnd = [Win32.Frame]::FindWindowW($null, '校园网网络管理器')
+            if ($hwnd -ne [IntPtr]::Zero) {
+                [void][Win32.Frame]::ShowWindow($hwnd, 9)
+                [void][Win32.Frame]::SetForegroundWindow($hwnd)
+                $activated = $true
+                break
+            }
+            Start-Sleep -Milliseconds 150
+        }
+        if (-not $activated) {
+            [System.Windows.Forms.MessageBox]::Show(
+                '校园网网络管理器已经在运行了。',
+                '校园网网络管理器', 'OK', 'Information') | Out-Null
+        }
+        try { $script:GuiMutex.Dispose() } catch { }
+        exit 0
+    }
+}
+
 # 给这个进程一个**自己的任务栏身份**。
 # 界面是跑在 powershell.exe 里的，默认会继承 PowerShell 的 AppUserModelID ——
 # 任务栏就会按 PowerShell 来归类，按钮图标也可能跟着用宿主的（实测系统里连一条
 # 属于本程序的图标记录都没有）。设了自己的 ID 之后，Windows 按窗口自己的图标来画。
 # 必须在创建任何窗口之前调用。
+$script:AppIdResult = 0
 try {
     Add-Type -Namespace Win32 -Name AppId -MemberDefinition @'
 [DllImport("shell32.dll", SetLastError = true)]
@@ -47,7 +98,7 @@ public static extern int SetCurrentProcessExplicitAppUserModelID(
     [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string AppID);
 '@ -ErrorAction Stop
     $hr = [Win32.AppId]::SetCurrentProcessExplicitAppUserModelID('Introduce183.CampusNetworkRedial')
-    $script:AppIdResult = $hr      # 0 = S_OK；非 0 说明没设上，会写进 logs\ui.log 方便排查
+    $script:AppIdResult = $hr      # 0 = S_OK；非 0 时在 Add_Shown 写进 logs\ui.log
 }
 catch {
     # 这里不能用 Write-UiError：它定义在下面的路径段之后，此刻还不存在（纯可选功能，静默即可）
@@ -130,17 +181,61 @@ function Read-FileShared {
 
 # ---------------------------------------------------------------- 通用
 
-function Invoke-Hidden {
-    # 同步跑一个 powershell 子进程：无窗口，拿回 stdout / stderr 和**真正的退出码**。
-    #
-    # 刻意用 .NET 的 Process 而不是 Start-Process：`Start-Process -PassThru` 返回的对象
-    # 读 .ExitCode 实测是空的（只有 `-Wait -PassThru` 才有），而这里正需要退出码来判断成败。
-    param([string[]]$Target, [int]$TimeoutSeconds = 90, [switch]$KeepStderr)
+$script:PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if (-not (Test-Path -LiteralPath $script:PowerShellExe)) { $script:PowerShellExe = 'powershell.exe' }
+$script:RasdialExe = Join-Path $env:SystemRoot 'System32\rasdial.exe'
+if (-not (Test-Path -LiteralPath $script:RasdialExe)) { $script:RasdialExe = 'rasdial.exe' }
+$script:TaskkillExe = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+if (-not (Test-Path -LiteralPath $script:TaskkillExe)) { $script:TaskkillExe = 'taskkill.exe' }
+$script:CurlExe = Join-Path $env:SystemRoot 'System32\curl.exe'
+if (-not (Test-Path -LiteralPath $script:CurlExe)) { $script:CurlExe = 'curl.exe' }
+
+function Format-ProcessArg {
+    param([string]$Arg)
+    if ($null -eq $Arg -or $Arg -eq '') { return '""' }
+    $escaped = $Arg -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
+function Stop-ProcessTree {
+    param([System.Diagnostics.Process]$Process)
+    if (-not $Process) { return }
+    $pidVal = $null
+    try { $pidVal = $Process.Id } catch { }
+    if ($pidVal) {
+        try {
+            $tk = New-Object System.Diagnostics.ProcessStartInfo
+            $tk.FileName = $script:TaskkillExe
+            $tk.Arguments = "/PID $pidVal /T /F"
+            $tk.UseShellExecute = $false
+            $tk.CreateNoWindow = $true
+            $tkProc = [System.Diagnostics.Process]::Start($tk)
+            if ($tkProc) {
+                try { [void]$tkProc.WaitForExit(5000) } finally { $tkProc.Dispose() }
+            }
+        }
+        catch { }
+    }
+    try {
+        if (-not $Process.HasExited) { $Process.Kill() }
+    }
+    catch { }
+}
+
+function Invoke-ProcessHidden {
+    # 同步跑一个子进程：无窗口，立刻关闭 stdin 防止子进程阻塞在交互提示，
+    # 超时时杀掉整棵进程树并限时等待管道排空（绝不无限期卡死 UI 线程）。
+    param(
+        [string]$FilePath,
+        [string[]]$ArgumentList = @(),
+        [int]$TimeoutSeconds = 90,
+        [switch]$KeepStderr
+    )
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = 'powershell.exe'
-    $psi.Arguments = (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File') + $Target |
-        ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $psi.FileName = $FilePath
+    $psi.Arguments = (@($ArgumentList | ForEach-Object { Format-ProcessArg $_ })) -join ' '
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
@@ -150,28 +245,49 @@ function Invoke-Hidden {
     $psi.StandardErrorEncoding = $script:ChildEncoding
 
     $proc = [System.Diagnostics.Process]::Start($psi)
-    $outTask = $proc.StandardOutput.ReadToEndAsync()
-    $errTask = $proc.StandardError.ReadToEndAsync()
-    $exited = $proc.WaitForExit($TimeoutSeconds * 1000)
-    if (-not $exited) { try { $proc.Kill() } catch { } }
+    try {
+        # 立刻关掉 stdin：子进程若意外触发提示会直接收到 EOF，而不是挂到超时。
+        try { $proc.StandardInput.Close() } catch { }
 
-    $output = ''
-    $errText = ''
-    try { $output = $outTask.Result } catch { }
-    try { $errText = $errTask.Result } catch { }
-    if ($KeepStderr) { $output += $errText }
-    $code = if ($proc.HasExited) { $proc.ExitCode } else { $null }
-    $proc.Dispose()
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $exited = $proc.WaitForExit($TimeoutSeconds * 1000)
+        if (-not $exited) {
+            Stop-ProcessTree -Process $proc
+            try { [void]$proc.WaitForExit(3000) } catch { }
+        }
 
-    return [pscustomobject]@{ ExitCode = $code; Output = $output; Error = $errText; Exited = $exited }
+        $output = ''
+        $errText = ''
+        try { if ($outTask.Wait(3000)) { $output = $outTask.Result } } catch { }
+        try { if ($errTask.Wait(3000)) { $errText = $errTask.Result } } catch { }
+        if ($KeepStderr -and $errText) {
+            if ($output -and -not $output.EndsWith("`n")) { $output += [Environment]::NewLine }
+            $output += $errText
+        }
+        $code = if ($proc.HasExited) { $proc.ExitCode } else { $null }
+        return [pscustomobject]@{ ExitCode = $code; Output = $output; Error = $errText; Exited = $exited }
+    }
+    finally {
+        try { $proc.Dispose() } catch { }
+    }
 }
 
-function Test-ManagerRunning {
-    # 单实例互斥体是管理器的"我在跑"标志。GUI 只是**问一下**有没有被占，自己拿到就立刻释放。
+function Invoke-Hidden {
+    # 同步跑一个 powershell 子进程：无窗口，拿回 stdout / stderr 和真正的退出码。
+    param([string[]]$Target, [int]$TimeoutSeconds = 90, [switch]$KeepStderr)
+    return (Invoke-ProcessHidden -FilePath $script:PowerShellExe `
+        -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File') + $Target) `
+        -TimeoutSeconds $TimeoutSeconds -KeepStderr:$KeepStderr)
+}
+
+function Test-NamedMutexHeld {
+    # 探查某个跨进程互斥体是否正被占用；若拿到则立即释放（同时清理遗弃状态）。
+    param([string]$Name)
     $m = $null
     $got = $false
     try {
-        $m = [System.Threading.Mutex]::new($false, 'Local\CampusNetworkPath')
+        $m = [System.Threading.Mutex]::new($false, $Name)
         try {
             $got = $m.WaitOne(0)
         }
@@ -187,6 +303,21 @@ function Test-ManagerRunning {
         if ($m -and $got) { try { $m.ReleaseMutex() } catch { } }
         if ($m) { try { $m.Dispose() } catch { } }
     }
+}
+
+function Test-ManagerRunning {
+    # 单实例互斥体是管理器的"我在跑"标志。
+    return (Test-NamedMutexHeld -Name 'Local\CampusNetworkPath')
+}
+
+function Test-OwnRedialRunning {
+    return [bool]($script:RedialProc -and -not $script:RedialProc.HasExited)
+}
+
+function Test-RedialRunning {
+    # 同时检查本 GUI 拉起的重拨子进程与跨进程互斥体（CLI 或其它实例拉起的重拨脚本）。
+    if (Test-OwnRedialRunning) { return $true }
+    return (Test-NamedMutexHeld -Name 'Local\CampusNetworkRedialWorker')
 }
 
 function Get-StatusObject {
@@ -206,36 +337,133 @@ function Get-StatusObject {
     try { return ($r.Output | ConvertFrom-Json) } catch { return $null }
 }
 
+function Invoke-RestoreDialPriority {
+    $r = Invoke-Hidden -Target @($script:EnginePath, '-RestoreDialPriority') -TimeoutSeconds 180
+    $lines = @($r.Output -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    # 优先匹配实际的恢复结果行，避免抓到末尾 Write-Status 打印的 "已连接 ..."
+    $summary = $lines | Where-Object {
+        $_ -match '已经是拨号优先|写回电话簿失败|已重连，拨号重新成为默认网关|电话簿已还原|已经有一个网络管理器在运行'
+    } | Select-Object -Last 1
+    if (-not $summary) {
+        $summary = $lines | Where-Object { $_ -match '失败|错误|ERROR|WARN|还原|恢复' } | Select-Object -Last 1
+    }
+    if (-not $r.Exited) {
+        return [pscustomobject]@{ Ok = $false; Message = '执行超时（180 秒）'; Result = $r }
+    }
+    $ok = ($r.ExitCode -eq 0)
+    $msg = if ($summary) { $summary } else { ('退出码 {0}' -f $r.ExitCode) }
+    if (-not $ok -and $summary -and $summary -notmatch '退出码') {
+        $msg = ('{0}（退出码 {1}）' -f $summary, $r.ExitCode)
+    }
+    return [pscustomobject]@{ Ok = $ok; Message = $msg; Result = $r }
+}
+
+function Restore-DialPriorityIfParked {
+    param([pscustomobject]$Status = $null)
+    $st = if ($Status) { $Status } else { Get-StatusObject -Fresh }
+    if ($st) { $script:LastStatus = $st }
+    if ($st -and [string]$st.parkSwitch -eq '0') {
+        Add-Important '退出前检测到电话簿仍处于停放态（IpPrioritizeRemote=0），正在自动恢复拨号优先…'
+        [System.Windows.Forms.Application]::DoEvents()
+        $res = Invoke-RestoreDialPriority
+        if ($res.Ok) {
+            Add-Important ('退出前恢复拨号优先成功：{0}' -f $res.Message)
+            return $true
+        }
+        Add-Important ('退出前恢复拨号优先失败：{0}' -f $res.Message)
+        return $false
+    }
+    return $true
+}
+
 # ---------------------------------------------------------------- 游戏模式
 
 function Start-GameMode {
     if (Test-ManagerRunning) { return 'already' }
+    if (Test-RedialRunning) { return 'redial-running' }
 
     # 硬前提：热点必须先连上。这正是引擎自己的启动守卫，这里只是提前告诉用户为什么。
     $status = Get-StatusObject -Fresh
+    if ($status) { $script:LastStatus = $status }
     if (-not $status -or -not $status.wifiAlive) { return 'no-wifi' }
 
     if (Test-Path -LiteralPath $script:StopFile) {
         Remove-Item -LiteralPath $script:StopFile -Force -ErrorAction SilentlyContinue
     }
-    Start-Process -FilePath 'powershell.exe' `
-        -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script:EnginePath) `
-        -WindowStyle Hidden | Out-Null
-    return 'started'
+    $engineProc = Start-Process -FilePath $script:PowerShellExe `
+        -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Format-ProcessArg $script:EnginePath)) `
+        -WindowStyle Hidden -PassThru
+    try {
+        # 短暂轮询互斥体以确认引擎确实拉起（而不是启动即报错退出）
+        foreach ($i in 1..25) {
+            if (Test-ManagerRunning) { return 'started' }
+            if ($engineProc -and $engineProc.HasExited) { return 'failed' }
+            Start-Sleep -Milliseconds 200
+        }
+        if (Test-ManagerRunning) { return 'started' }
+        if ($engineProc -and $engineProc.HasExited) { return 'failed' }
+        return 'starting'
+    }
+    finally {
+        if ($engineProc) { try { $engineProc.Dispose() } catch { } }
+    }
 }
 
 function Stop-GameMode {
     if (-not (Test-ManagerRunning)) { return 'not-running' }
-    Set-Content -LiteralPath $script:StopFile -Value ((Get-Date).ToString('s')) -Encoding ASCII
-    foreach ($i in 1..60) {
-        if (-not (Test-ManagerRunning)) { return 'stopped' }
-        Start-Sleep -Milliseconds 500
-        [System.Windows.Forms.Application]::DoEvents()
+    Enter-UiBusy
+    try {
+        Set-Content -LiteralPath $script:StopFile -Value ((Get-Date).ToString('s')) -Encoding ASCII
+        $missingStopCount = 0
+        foreach ($i in 1..60) {
+            if (-not (Test-ManagerRunning)) {
+                if (Test-Path -LiteralPath $script:StopFile) {
+                    Remove-Item -LiteralPath $script:StopFile -Force -ErrorAction SilentlyContinue
+                }
+                return 'stopped'
+            }
+            # 若引擎处于启动窗口误清了 stop.req，连续两次未见且互斥体仍在时补写一次
+            if (-not (Test-Path -LiteralPath $script:StopFile)) {
+                $missingStopCount++
+                if ($missingStopCount -ge 2 -and $i -lt 56 -and (Test-ManagerRunning)) {
+                    try { Set-Content -LiteralPath $script:StopFile -Value ((Get-Date).ToString('s')) -Encoding ASCII } catch { }
+                    $missingStopCount = 0
+                }
+            }
+            else {
+                $missingStopCount = 0
+            }
+            Start-Sleep -Milliseconds 500
+            [System.Windows.Forms.Application]::DoEvents()
+        }
+        return 'timeout'
     }
-    return 'timeout'
+    finally {
+        Exit-UiBusy
+    }
 }
 
 # ---------------------------------------------------------------- 重拨模式
+
+function Remove-RedialStdinFile {
+    if ($script:RedialStdinFile) {
+        try {
+            if (Test-Path -LiteralPath $script:RedialStdinFile) {
+                Remove-Item -LiteralPath $script:RedialStdinFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+        catch { }
+        $script:RedialStdinFile = $null
+    }
+}
+
+function Clear-RedialFiles {
+    $script:RedialOutFile = $null
+    $script:RedialErrFile = $null
+    $script:TailByteOffsets = @{}
+    $script:TailDecoders = @{}
+    $script:TailLineBuffers = @{}
+}
 
 function Get-RedialArgs {
     if ($script:RadioHighBandwidth.Checked) { return @('-HighBandwidthMode') }
@@ -243,8 +471,10 @@ function Get-RedialArgs {
 }
 
 function Start-Redial {
-    if ($script:RedialProc -and -not $script:RedialProc.HasExited) { return 'already' }
+    if (Test-RedialRunning) { return 'already' }
     if (Test-ManagerRunning) { return 'game-running' }
+
+    Remove-RedialStdinFile
 
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $script:RedialOutFile = Join-Path $script:LogDir ("redial-$stamp.out.txt")
@@ -265,16 +495,28 @@ function Start-Redial {
     }
 
     $script:RedialAllText = ''
-    $script:TailOffsets = @{}
+    $script:TailByteOffsets = @{}
+    $script:TailDecoders = @{}
+    $script:TailLineBuffers = @{}
     $script:RedialDone = $false
     $script:RedialStartedAt = Get-Date   # 「已持续」从这里起算
     $script:RedialAttempts = 0           # 「已尝试 N 次」每个 run 从 0 起
+    $script:RedialCycleAttempt = 0       # 盯着模式下当前周期的 Attempt 序号
 
-    $argl = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script:RedialPath) + (Get-RedialArgs)
-    $script:RedialArgText = if ((Get-RedialArgs).Count) { (Get-RedialArgs) -join ' ' } else { '（默认：重拨到好出口）' }
-    $script:RedialProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argl -PassThru `
-        -WindowStyle Hidden -RedirectStandardOutput $script:RedialOutFile `
-        -RedirectStandardError $script:RedialErrFile -RedirectStandardInput $script:RedialStdinFile
+    $extraArgs = @(Get-RedialArgs)
+    $argl = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Format-ProcessArg $script:RedialPath)) +
+        @($extraArgs | ForEach-Object { Format-ProcessArg $_ })
+    $script:RedialArgText = if ($extraArgs.Count) { $extraArgs -join ' ' } else { '（默认：重拨到好出口）' }
+    try {
+        $script:RedialProc = Start-Process -FilePath $script:PowerShellExe -ArgumentList $argl -PassThru `
+            -WindowStyle Hidden -RedirectStandardOutput $script:RedialOutFile `
+            -RedirectStandardError $script:RedialErrFile -RedirectStandardInput $script:RedialStdinFile
+    }
+    catch {
+        Remove-RedialStdinFile
+        Clear-RedialFiles
+        throw
+    }
     Add-Important ('重拨模式已启动（{0}，pid={1}）。{2}' -f $script:RedialArgText, $script:RedialProc.Id, $(if ($script:KeepWatching) { '拿到好出口后会继续盯着。' } else { '拿到好出口就收工。' }))
     return 'started'
 }
@@ -282,34 +524,51 @@ function Start-Redial {
 function Stop-Redial {
     param([string]$Reason = '你点了停止')
 
-    if (-not $script:RedialProc -or $script:RedialProc.HasExited) { return 'not-running' }
-    try { $script:RedialProc.Kill() } catch { }
+    if (-not (Test-OwnRedialRunning)) {
+        Remove-RedialStdinFile
+        return 'not-running'
+    }
+    Stop-ProcessTree -Process $script:RedialProc
     foreach ($i in 1..20) {
         Start-Sleep -Milliseconds 250
         if ($script:RedialProc.HasExited) { break }
     }
+    Append-NewOutput -Path $script:RedialOutFile -Tag '重拨' -Flush
+    Append-NewOutput -Path $script:RedialErrFile -Tag '重拨!' -Flush
+    Remove-RedialStdinFile
+    Clear-RedialFiles
     Add-Important ('重拨模式已停止（{0}）。' -f $Reason)
     $script:RedialDone = $true
     # 重拨脚本是先 disconnect 再 connect 的，如果在"断开之后、拨上之前"被杀，
     # 拨号会留在断开状态 —— 补拨一次，避免用户莫名其妙回到没拨号的状态。
     $st = Get-StatusObject -Fresh
+    if ($st) { $script:LastStatus = $st }
     if ($st -and -not $st.dialConnected -and $st.dialName) {
         Add-Important ('检测到拨号是断开的，补拨一次：{0}' -f $st.dialName)
-        try { & rasdial.exe $st.dialName | Out-Null } catch { }
+        $rd = Invoke-ProcessHidden -FilePath $script:RasdialExe -ArgumentList @($st.dialName) -TimeoutSeconds 45 -KeepStderr
+        if ($rd.Exited -and $rd.ExitCode -eq 0) {
+            Add-Important ('补拨成功：{0}' -f $st.dialName)
+        }
+        elseif (-not $rd.Exited) {
+            Add-Important ('补拨超时（45 秒）：{0}' -f $st.dialName)
+        }
+        else {
+            Add-Important ('补拨失败（rasdial 退出码 {0}）：{1}' -f $rd.ExitCode, $st.dialName)
+        }
     }
     return 'stopped'
 }
 
 function Update-Redial {
-    if (-not $script:RedialOutFile) { return }
+    if (-not $script:RedialOutFile -and -not $script:RedialErrFile) { return }
 
     Append-NewOutput -Path $script:RedialOutFile -Tag '重拨'
     Append-NewOutput -Path $script:RedialErrFile -Tag '重拨!'
 
-    $running = ($script:RedialProc -and -not $script:RedialProc.HasExited)
+    $running = Test-OwnRedialRunning
 
     # 脚本找到好出口后会打印"好了喵"，然后停在 Read-Host 等你按键 ——
-    # GUI 里没有键盘给它，所以看到这句就当作完成，顺手把那个进程收掉（此时拨号是连着的，杀掉没有副作用）。
+    # GUI 里没有键盘给它，所以看到这句就当作完成，顺手把那个进程树收掉（此时拨号是连着的，杀掉没有副作用）。
     # 勾了「继续盯着」时**不能**在这里收掉它：脚本那个 Read-Host 循环正是靠继续跑下去
     # 才实现"隔一轮再探一次"。只有一次性模式才在拿到好出口后把它收掉。
     if ($running -and $script:KeepWatching -and -not $script:WatchNoticeShown -and $script:RedialAllText -like '*好了喵*') {
@@ -317,14 +576,20 @@ function Update-Redial {
         Add-Important '重拨模式：已经拿到好出口 —— 按「继续盯着」在跑，之后隔一轮再探一次，坏了会自动重新拨号。'
     }
     if ($running -and -not $script:KeepWatching -and $script:RedialAllText -like '*好了喵*') {
-        try { $script:RedialProc.Kill() } catch { }
+        Stop-ProcessTree -Process $script:RedialProc
         Start-Sleep -Milliseconds 300
+        Append-NewOutput -Path $script:RedialOutFile -Tag '重拨' -Flush
+        Append-NewOutput -Path $script:RedialErrFile -Tag '重拨!' -Flush
         $script:RedialDone = $true
+        Remove-RedialStdinFile
+        Clear-RedialFiles
         Add-Important '重拨模式：已确认拿到好出口（好了喵）—— 本次完成。'
         $running = $false
     }
 
     if (-not $running -and -not $script:RedialDone -and $script:RedialProc) {
+        Append-NewOutput -Path $script:RedialOutFile -Tag '重拨' -Flush
+        Append-NewOutput -Path $script:RedialErrFile -Tag '重拨!' -Flush
         # 盯着模式下进程本不该退出（Stop-Redial 会先置 RedialDone，所以走到这里=提前退了）
         if ($script:KeepWatching) {
             Add-Important '⚠ 盯着模式下子进程提前退出了 —— 机制没生效，看上面的输出。'
@@ -340,39 +605,133 @@ function Update-Redial {
         else { '进程已退出 —— 结论看上面的输出' }
         Add-Important ('重拨模式：结束 —— {0}' -f $verdict)
         $script:RedialDone = $true
+        Remove-RedialStdinFile
+        Clear-RedialFiles
+    }
+    elseif ($script:RedialDone) {
+        Append-NewOutput -Path $script:RedialOutFile -Tag '重拨' -Flush
+        Append-NewOutput -Path $script:RedialErrFile -Tag '重拨!' -Flush
+        Remove-RedialStdinFile
+        Clear-RedialFiles
     }
 }
 
 function Append-NewOutput {
-    param([string]$Path, [string]$Tag)
+    param([string]$Path, [string]$Tag, [switch]$Flush)
 
     if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return }
-    # 用共享读：重拨脚本运行期间这个文件一直被它占着写，普通 ReadAllText 会抛异常。
-    $text = Read-FileShared -Path $Path
-    if ($null -eq $text) { return }
-    if (-not $script:TailOffsets.ContainsKey($Tag)) { $script:TailOffsets[$Tag] = 0 }
-    $off = $script:TailOffsets[$Tag]
-    if ($text.Length -lt $off) { $off = 0 }
-    if ($text.Length -eq $off) { return }
-    $new = $text.Substring($off)
-    $script:TailOffsets[$Tag] = $text.Length
-    if ($Tag -eq '重拨') {
-        $script:RedialAllText += $new
+
+    if (-not $script:TailByteOffsets.ContainsKey($Tag)) { $script:TailByteOffsets[$Tag] = [int64]0 }
+    if (-not $script:TailDecoders.ContainsKey($Tag)) { $script:TailDecoders[$Tag] = $script:ChildEncoding.GetDecoder() }
+    if (-not $script:TailLineBuffers.ContainsKey($Tag)) { $script:TailLineBuffers[$Tag] = '' }
+
+    # 按字节偏移增量读取 + 有状态 Decoder 解码，避免每 1s 从头重读整文件或撕裂多字节 GBK 字符。
+    $chunk = ''
+    $fs = $null
+    try {
+        $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $off = [int64]$script:TailByteOffsets[$Tag]
+        if ($fs.Length -lt $off) {
+            $off = [int64]0
+            $script:TailDecoders[$Tag] = $script:ChildEncoding.GetDecoder()
+            $script:TailLineBuffers[$Tag] = ''
+        }
+        $remaining = $fs.Length - $off
+        if ($remaining -gt 0) {
+            [void]$fs.Seek($off, [System.IO.SeekOrigin]::Begin)
+            $bufSize = [int][Math]::Min($remaining, 262144)
+            $buf = New-Object byte[] $bufSize
+            $sb = New-Object System.Text.StringBuilder
+            $decoder = $script:TailDecoders[$Tag]
+            while ($remaining -gt 0) {
+                $toRead = [int][Math]::Min($remaining, $buf.Length)
+                $n = $fs.Read($buf, 0, $toRead)
+                if ($n -le 0) { break }
+                $off += $n
+                $remaining -= $n
+                $charCount = $decoder.GetCharCount($buf, 0, $n, $false)
+                if ($charCount -gt 0) {
+                    $chars = New-Object char[] $charCount
+                    $got = $decoder.GetChars($buf, 0, $n, $chars, 0, $false)
+                    if ($got -gt 0) { [void]$sb.Append($chars, 0, $got) }
+                }
+            }
+            $script:TailByteOffsets[$Tag] = $off
+            $chunk = $sb.ToString()
+        }
+        if ($Flush) {
+            $decoder = $script:TailDecoders[$Tag]
+            $empty = New-Object byte[] 0
+            $charCount = $decoder.GetCharCount($empty, 0, 0, $true)
+            if ($charCount -gt 0) {
+                $chars = New-Object char[] $charCount
+                $got = $decoder.GetChars($empty, 0, 0, $chars, 0, $true)
+                if ($got -gt 0) { $chunk += (New-Object string($chars, 0, $got)) }
+            }
+        }
+    }
+    catch { return }
+    finally {
+        if ($fs) { try { $fs.Dispose() } catch { } }
+    }
+
+    if ($Tag -eq '重拨' -and $chunk.Length -gt 0) {
+        $script:RedialAllText += $chunk
         # 盯着模式可能连跑几小时：不设上限这个字符串会把内存吃掉。
         # 只留最近 2MB —— "好了喵"这类标记是一出现就立刻处理的，削前面不影响判定。
         if ($script:RedialAllText.Length -gt 2MB) {
             $script:RedialAllText = $script:RedialAllText.Substring($script:RedialAllText.Length - 2MB)
         }
-        # 重拨脚本每换一个出口就会打一行 "Attempt N"（高速模式是"第 N 次连接尝试"）——
-        # 把最大的那个数抓到，界面就能显示"已尝试 N 次"，没成功时它只会往上加。
-        foreach ($m in [regex]::Matches($new, 'Attempt\s+(\d+)|第\s*(\d+)\s*次连接尝试')) {
-            $v = if ($m.Groups[1].Success) { [int]$m.Groups[1].Value } else { [int]$m.Groups[2].Value }
-            if ($v -gt $script:RedialAttempts) { $script:RedialAttempts = $v }
+    }
+
+    # 只在收到完整换行符时切行输出，未换行的尾部片段留在行缓冲里等下次补齐。
+    $combined = $script:TailLineBuffers[$Tag] + $chunk
+    $completeLines = @()
+    if ($combined.Length -gt 0) {
+        $lastNl = $combined.LastIndexOf("`n")
+        if ($lastNl -ge 0) {
+            $readyPart = $combined.Substring(0, $lastNl)
+            $script:TailLineBuffers[$Tag] = $combined.Substring($lastNl + 1)
+            $completeLines = @($readyPart -split "`n")
+        }
+        else {
+            $script:TailLineBuffers[$Tag] = $combined
         }
     }
-    foreach ($line in ($new -split "`r?`n")) {
-        $t = $line.TrimEnd()
+    if ($Flush -and $script:TailLineBuffers[$Tag].Length -gt 0) {
+        $completeLines += $script:TailLineBuffers[$Tag]
+        $script:TailLineBuffers[$Tag] = ''
+    }
+
+    foreach ($line in $completeLines) {
+        $t = $line.TrimEnd("`r", ' ', "`t")
         if (-not $t) { continue }
+
+        if ($Tag -eq '重拨') {
+            # 重拨脚本每换一个出口就会打一行 "Attempt N"（高速模式是"第 N 次连接尝试"）。
+            # 盯着模式下新一轮重拨会从 Attempt 1 重新计数：检测周期重置并累加总尝试次数，不卡高水位。
+            $m = [regex]::Match($t, 'Attempt\s+(\d+)|第\s*(\d+)\s*次连接尝试')
+            if ($m.Success) {
+                $v = if ($m.Groups[1].Success) { [int]$m.Groups[1].Value } else { [int]$m.Groups[2].Value }
+                if ($script:KeepWatching) {
+                    if ($v -le $script:RedialCycleAttempt) {
+                        $script:RedialAttempts++
+                    }
+                    else {
+                        $script:RedialAttempts += ($v - $script:RedialCycleAttempt)
+                    }
+                    $script:RedialCycleAttempt = $v
+                }
+                else {
+                    if ($v -gt $script:RedialAttempts) { $script:RedialAttempts = $v }
+                    $script:RedialCycleAttempt = $v
+                }
+            }
+            if ($t -like '*好了喵*') {
+                $script:RedialCycleAttempt = 0
+            }
+        }
+
         # 「继续盯着」模式下 Read-Host 会把喂进去的那个 y 回显出来（每轮一行），别让它刷屏
         if ($t -match '^\s*y\s*$') { continue }
         # 探测表 / 测速结果不进日志（用户 2026-09-19 要求：盯着时每轮一张表会把日志淹掉）。
@@ -609,13 +968,21 @@ function Add-LogLine {
         $txtOutput.AppendText(('[{0}] {1}{2}' -f (Get-Date -Format 'HH:mm:ss'), $Text, [Environment]::NewLine))
         $txtOutput.SelectionColor = [System.Drawing.Color]::Black
         $txtOutput.ScrollToCaret()
-        # 上限：重拨"盯着"时日志会一直涨，从头削掉一段（只保最近的）
+        # 上限：重拨"盯着"时日志会一直涨，从头削掉一段（只保最近的）。
+        # RichTextBox 在 ReadOnly=$true 时写 SelectedText 是静默空操作，必须临时解除只读。
         if ($txtOutput.TextLength -gt 120000) {
-            $txtOutput.SelectionStart = 0
-            $txtOutput.SelectionLength = 40000
-            $txtOutput.SelectedText = ''
-            $txtOutput.SelectionStart = $txtOutput.TextLength
-            $txtOutput.SelectionLength = 0
+            $txtOutput.ReadOnly = $false
+            try {
+                $txtOutput.SelectionStart = 0
+                $txtOutput.SelectionLength = 40000
+                $txtOutput.SelectedText = ''
+            }
+            finally {
+                $txtOutput.ReadOnly = $true
+                $txtOutput.SelectionStart = $txtOutput.TextLength
+                $txtOutput.SelectionLength = 0
+                $txtOutput.ScrollToCaret()
+            }
         }
     }
     catch { }
@@ -631,20 +998,50 @@ function Add-Important {
 # ---------------------------------------------------------------- 刷新
 
 $script:SuppressEvents = $false
+$script:UiBusyDepth = 0
 $script:RedialProc = $null
 $script:RedialOutFile = $null
 $script:RedialErrFile = $null
+$script:RedialStdinFile = $null
 $script:RedialAllText = ''
 $script:RedialDone = $false
 $script:KeepWatching = $false       # 本轮重拨是否启用了「拿到好出口后继续盯着」
 $script:WatchNoticeShown = $false   # 那条"已拿到好出口、继续盯着"的日志只写一次
-$script:TailOffsets = @{}
+$script:TailByteOffsets = @{}
+$script:TailDecoders = @{}
+$script:TailLineBuffers = @{}
 $script:LastStatus = $null
 $script:FreshStatusDue = [datetime]::MinValue
 $script:CarrierEvidence = ''   # 「重新检测」时做一次行为确认（curl 看源地址），显示在状态面板最后一行
 $script:RedialStartedAt = $null         # 重拨模式这一轮的起点（用来算"已持续"）
-$script:RedialAttempts = 0              # 从重拨脚本输出里抓到的"第几次尝试"
+$script:RedialAttempts = 0              # 从重拨脚本输出里抓到的累计尝试次数
+$script:RedialCycleAttempt = 0          # 盯着模式下当前重拨周期内的 Attempt 序号
 $script:EngineRunningForStatus = $false # 面板上的时长只在引擎真的在跑时外推，否则会一直往上飘
+
+function Enter-UiBusy {
+    $script:UiBusyDepth++
+    if ($script:UiBusyDepth -eq 1) {
+        try { $timer.Stop() } catch { }
+        try { $form.UseWaitCursor = $true } catch { }
+        foreach ($ctrl in @($btnRefresh, $btnRedialStart, $btnRedialStop, $btnGameToggle, $chkAutoStart, $btnRestore, $btnBoth, $btnDial, $btnExit, $script:RadioPlain, $script:RadioHighBandwidth, $script:ChkWatch)) {
+            try { $ctrl.Enabled = $false } catch { }
+        }
+        Update-CloseButton -AllowClose $false
+    }
+}
+
+function Exit-UiBusy {
+    if ($script:UiBusyDepth -gt 0) { $script:UiBusyDepth-- }
+    if ($script:UiBusyDepth -eq 0) {
+        try { $form.UseWaitCursor = $false } catch { }
+        if (-not $script:ReallyExiting -and -not $form.IsDisposed) {
+            try { $btnRefresh.Enabled = $true } catch { }
+            try { $btnExit.Enabled = $true } catch { }
+            try { Update-UiStates -S $script:LastStatus } catch { }
+            try { $timer.Start() } catch { }
+        }
+    }
+}
 
 function Format-Elapsed {
     # 和引擎控制台那行一个口径：X 分 Y 秒 / X 小时 Y 分 Y 秒
@@ -723,7 +1120,10 @@ function Get-CarrierEvidence {
     param([pscustomobject]$S)
     if (-not $S) { return '拿不到状态，没法做行为确认' }
     try {
-        $raw = & curl.exe -s -o NUL --max-time 6 -4 -w '%{http_code}|%{local_ip}' 'https://kernel.org/'
+        $cr = Invoke-ProcessHidden -FilePath $script:CurlExe `
+            -ArgumentList @('--noproxy', '*', '-s', '-o', 'NUL', '--max-time', '6', '-4', '-w', '%{http_code}|%{local_ip}', 'https://kernel.org/') `
+            -TimeoutSeconds 12
+        $raw = $cr.Output
     }
     catch { return '行为确认失败：curl 起不来' }
     $parts = ([string]$raw) -split '\|'
@@ -738,18 +1138,21 @@ function Update-UiStates {
     param([pscustomobject]$S)
 
     $gameRunning = Test-ManagerRunning
-    $redialRunning = [bool]($script:RedialProc -and -not $script:RedialProc.HasExited)
+    $ownRedialRunning = Test-OwnRedialRunning
+    $externalRedialRunning = (-not $ownRedialRunning) -and (Test-RedialRunning)
+    $redialRunning = $ownRedialRunning -or $externalRedialRunning
     $wifiOk = [bool]($S -and $S.wifiAlive)
 
     $script:SuppressEvents = $true
     try {
         # ---- 重拨模式
         $btnRedialStart.Enabled = (-not $redialRunning) -and (-not $gameRunning)
-        $btnRedialStop.Enabled = $redialRunning
+        $btnRedialStop.Enabled = $ownRedialRunning
         $script:RadioPlain.Enabled = -not $redialRunning
         $script:RadioHighBandwidth.Enabled = -not $redialRunning
+        $script:ChkWatch.Enabled = (-not $redialRunning) -and (-not $script:RadioHighBandwidth.Checked)
 
-        if ($redialRunning) {
+        if ($ownRedialRunning) {
             # 定时器 1 秒一轮，所以这两项是每秒在走字的：已尝试几次 + 已持续多久。
             $elapsed = '—'
             if ($script:RedialStartedAt) {
@@ -765,6 +1168,11 @@ function Update-UiStates {
             else {
                 '正在跑，日志区会实时更新；要停就点「停止」。'
             }
+        }
+        elseif ($externalRedialRunning) {
+            $lblRedialState.Text = '外部重拨脚本运行中'
+            $lblRedialState.ForeColor = [System.Drawing.Color]::Firebrick
+            $lblRedialHint.Text = '检测到另一个重拨脚本正在运行（互斥）。请等它结束或先关闭那个窗口。'
         }
         elseif ($gameRunning) {
             $lblRedialState.Text = '被游戏模式占用'
@@ -814,14 +1222,24 @@ function Update-UiStates {
             $lblGameHint.ForeColor = [System.Drawing.Color]::DimGray
         }
 
+        # ---- 恢复拨号优先：有任一模式在跑时置灰，避免跟管理器/重拨抢电话簿与拨号。
+        $btnRestore.Enabled = (-not $redialRunning) -and (-not $gameRunning)
         # ---- 测试出口：游戏模式会拿同一批 canary 做 /32 验证、重拨模式在不停换出口 ——
         #      两边都会让这一轮数字不可信（错的可用性 / 错的网速），所以直接置灰，比事后警告可靠。
         $btnBoth.Enabled = (-not $redialRunning) -and (-not $gameRunning)
         # ---- 拨号开关按钮：跑着模式时别去跟它们抢拨号
         $btnDial.Enabled = (-not $redialRunning) -and (-not $gameRunning)
         $btnDial.Text = if ($S -and $S.dialConnected) { '断开拨号' } else { '拨号' }
-        # ---- 标题栏 X：有模式在跑就不给关（系统菜单置灰；FormClosing 另外拦一道）
-        Update-CloseButton -AllowClose (-not ($gameRunning -or $redialRunning))
+        # ---- 标题栏 X：有本界面管理的模式在跑就不给关（系统菜单置灰；FormClosing 另外拦一道）
+        if ($script:UiBusyDepth -gt 0) {
+            foreach ($ctrl in @($btnRefresh, $btnRedialStart, $btnRedialStop, $btnGameToggle, $chkAutoStart, $btnRestore, $btnBoth, $btnDial, $btnExit, $script:RadioPlain, $script:RadioHighBandwidth, $script:ChkWatch)) {
+                $ctrl.Enabled = $false
+            }
+            Update-CloseButton -AllowClose $false
+        }
+        else {
+            Update-CloseButton -AllowClose (-not ($gameRunning -or $ownRedialRunning))
+        }
     }
     finally { $script:SuppressEvents = $false }
 }
@@ -866,135 +1284,226 @@ function Update-Status {
 
 # ---------------------------------------------------------------- 事件
 
+$onRedialModeChanged = {
+    if ($script:SuppressEvents) { return }
+    $script:ChkWatch.Enabled = (-not (Test-RedialRunning)) -and (-not $script:RadioHighBandwidth.Checked)
+}
+$script:RadioPlain.Add_CheckedChanged($onRedialModeChanged)
+$script:RadioHighBandwidth.Add_CheckedChanged($onRedialModeChanged)
+
 $btnRefresh.Add_Click({
-    $s = Get-StatusObject -Fresh
-    if ($s) {
-        $script:LastStatus = $s
-        # 顺手做一次行为确认：路由表只能"预选"，源地址才是真相。
-        $script:CarrierEvidence = Get-CarrierEvidence -S $s
+    if ($script:UiBusyDepth -gt 0) { return }
+    Enter-UiBusy
+    try {
+        $s = Get-StatusObject -Fresh
+        $script:FreshStatusDue = (Get-Date).AddSeconds(8)
+        if ($s) {
+            $script:LastStatus = $s
+            # 顺手做一次行为确认：路由表只能"预选"，源地址才是真相。
+            $script:CarrierEvidence = Get-CarrierEvidence -S $s
+            $script:FreshStatusDue = (Get-Date).AddSeconds(8)
+            Update-Status | Out-Null
+            Update-AutoStartSwitch
+            Add-Important ('已重新检测。行为确认：' + $script:CarrierEvidence)
+        }
+        else {
+            $script:CarrierEvidence = ''
+            Update-Status | Out-Null
+            Update-AutoStartSwitch
+            Add-Important '重新检测失败：未能获取实时状态。'
+        }
     }
-    Update-Status | Out-Null
-    Update-AutoStartSwitch
-    Add-Important ('已重新检测。行为确认：' + $script:CarrierEvidence)
+    finally { Exit-UiBusy }
 })
 
 $btnRedialStart.Add_Click({
-    $r = Start-Redial
-    switch ($r) {
-        'game-running' {
-            [System.Windows.Forms.MessageBox]::Show(
-                '游戏模式正在跑。两个模式都会动拨号，同时跑会互相抢，所以只能开一个。',
-                '先关掉游戏模式', 'OK', 'Warning') | Out-Null
+    if ($script:UiBusyDepth -gt 0) { return }
+    Enter-UiBusy
+    try {
+        $r = Start-Redial
+        switch ($r) {
+            'game-running' {
+                [System.Windows.Forms.MessageBox]::Show(
+                    '游戏模式正在跑。两个模式都会动拨号，同时跑会互相抢，所以只能开一个。',
+                    '先关掉游戏模式', 'OK', 'Warning') | Out-Null
+            }
+            'already' { Add-Important '重拨模式已经在跑了（包含其它窗口或 CLI 启动的实例）。' }
         }
-        'already' { Add-Important '重拨模式已经在跑了。' }
+        Update-Status -Fresh | Out-Null
     }
-    Update-Status -Fresh | Out-Null
+    finally { Exit-UiBusy }
 })
 
 $btnRedialStop.Add_Click({
-    [void](Stop-Redial)
-    Update-Status -Fresh | Out-Null
+    if ($script:UiBusyDepth -gt 0) { return }
+    Enter-UiBusy
+    try {
+        [void](Stop-Redial)
+        Update-Status -Fresh | Out-Null
+    }
+    finally { Exit-UiBusy }
 })
 
 $btnGameToggle.Add_Click({
-    if (Test-ManagerRunning) {
-        $r = Stop-GameMode
-        if ($r -eq 'stopped') {
-            Add-Important '游戏模式已关闭（优雅退出：电话簿开关会还原成拨号优先）。'
-        }
-        else {
-            Add-Important '停止超时：管理器还在跑。可以再点一次，或直接结束那个进程。'
-        }
-    }
-    else {
-        $r = Start-GameMode
-        switch ($r) {
-            'started' { Add-Important '游戏模式已开启（管理器在后台运行；它会自己请求提权）。' }
-            'no-wifi' {
-                # 别咬定"热点没连" —— 可能是 Wi-Fi 网卡/路由有、只是这一次网关 ping 不通。
-                # 把当下的事实一起打出来，免得用户对着"请先连热点"发呆。
-                $d = $script:LastStatus
-                $detail = if ($d) {
-                    ('Wi-Fi「{0}」状态 {1}、IP {2}；网关探测没通过（每 8 秒会自动重查）' -f $d.wifiName, $d.wifiStatus, $d.wifiIp)
-                }
-                else { '读不到 Wi-Fi 状态' }
-                Add-Important ('开不了游戏模式：判定 Wi-Fi（热点）当前不可用 —— {0}' -f $detail)
-                [System.Windows.Forms.MessageBox]::Show(
-                    ('游戏模式需要 Wi-Fi（热点）可用。' + [Environment]::NewLine + [Environment]::NewLine +
-                     '它靠"把拨号停放到 Wi-Fi 旁边、流量跑在 Wi-Fi 上、拨号只做后台候选"工作；' + [Environment]::NewLine +
-                     '没有 Wi-Fi 时停放等于把流量丢进黑洞（拨号让出了默认路由，而 Wi-Fi 给不出路由）。' + [Environment]::NewLine + [Environment]::NewLine +
-                     ('当前：' + $detail) + [Environment]::NewLine + [Environment]::NewLine +
-                     '如果热点明明是连着的，点一下「重新检测」再看；还不行就看下面日志区/ logs\ui.log。'),
-                    'Wi-Fi（热点）当前不可用', 'OK', 'Warning') | Out-Null
+    if ($script:UiBusyDepth -gt 0) { return }
+    Enter-UiBusy
+    try {
+        if (Test-ManagerRunning) {
+            $r = Stop-GameMode
+            if ($r -eq 'stopped') {
+                Add-Important '游戏模式已关闭（优雅退出：电话簿开关会还原成拨号优先）。'
+            }
+            else {
+                Add-Important '停止超时：管理器还在跑。可以再点一次，或检查 logs\network-path.log。'
             }
         }
+        else {
+            $r = Start-GameMode
+            switch ($r) {
+                'started' { Add-Important '游戏模式已开启（管理器已在后台运行）。' }
+                'starting' { Add-Important '游戏模式已拉起，正在初始化（稍候刷新状态确认）。' }
+                'failed' { Add-Important '游戏模式启动失败：后台进程已提前退出，请查看 logs\network-path.log。' }
+                'redial-running' {
+                    [System.Windows.Forms.MessageBox]::Show(
+                        '重拨模式正在跑。两个模式都会动拨号，同时跑会互相抢，所以只能开一个。',
+                        '先停掉重拨模式', 'OK', 'Warning') | Out-Null
+                }
+                'no-wifi' {
+                    # 别咬定"热点没连" —— 可能是 Wi-Fi 网卡/路由有、只是这一次网关 ping 不通。
+                    # 把当下的事实一起打出来，免得用户对着"请先连热点"发呆。
+                    $d = $script:LastStatus
+                    $detail = if ($d) {
+                        ('Wi-Fi「{0}」状态 {1}、IP {2}；网关探测没通过（每 8 秒会自动重查）' -f $d.wifiName, $d.wifiStatus, $d.wifiIp)
+                    }
+                    else { '读不到 Wi-Fi 状态' }
+                    Add-Important ('开不了游戏模式：判定 Wi-Fi（热点）当前不可用 —— {0}' -f $detail)
+                    [System.Windows.Forms.MessageBox]::Show(
+                        ('游戏模式需要 Wi-Fi（热点）可用。' + [Environment]::NewLine + [Environment]::NewLine +
+                         '它靠"把拨号停放到 Wi-Fi 旁边、流量跑在 Wi-Fi 上、拨号只做后台候选"工作；' + [Environment]::NewLine +
+                         '没有 Wi-Fi 时停放等于把流量丢进黑洞（拨号让出了默认路由，而 Wi-Fi 给不出路由）。' + [Environment]::NewLine + [Environment]::NewLine +
+                         ('当前：' + $detail) + [Environment]::NewLine + [Environment]::NewLine +
+                         '如果热点明明是连着的，点一下「重新检测」再看；还不行就看下面日志区/ logs\ui.log。'),
+                        'Wi-Fi（热点）当前不可用', 'OK', 'Warning') | Out-Null
+                }
+            }
+        }
+        Update-Status -Fresh | Out-Null
     }
-    Update-Status -Fresh | Out-Null
+    finally { Exit-UiBusy }
 })
 
 $chkAutoStart.Add_CheckedChanged({
-    if ($script:SuppressEvents) { return }
-
-    $want = if ($chkAutoStart.Checked) { 'On' } else { 'Off' }
-    $r = Invoke-Hidden -Target @($script:AutoStartPath, '-ManagerAutostart', $want) -TimeoutSeconds 120
-    $msg = @($r.Output -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 1)
-    Add-Important ('开机自启 -> {0}：{1}' -f $want, $(if ($msg.Count) { $msg[0].Trim() } else { '退出码 ' + $r.ExitCode }))
-    Update-AutoStartSwitch
+    if ($script:SuppressEvents -or $script:UiBusyDepth -gt 0) { return }
+    Enter-UiBusy
+    try {
+        $want = if ($chkAutoStart.Checked) { 'On' } else { 'Off' }
+        $r = Invoke-Hidden -Target @($script:AutoStartPath, '-ManagerAutostart', $want) -TimeoutSeconds 120
+        $msg = @($r.Output -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 1)
+        Add-Important ('开机自启 -> {0}：{1}' -f $want, $(if ($msg.Count) { $msg[0].Trim() } else { '退出码 ' + $r.ExitCode }))
+        Update-AutoStartSwitch
+    }
+    finally { Exit-UiBusy }
 })
 
 $btnRestore.Add_Click({
-    $r = Invoke-Hidden -Target @($script:EnginePath, '-RestoreDialPriority') -TimeoutSeconds 180
-    $line = @($r.Output -split "`r?`n" | Where-Object { $_ -match '已|失败|目标' } | Select-Object -Last 1)
-    Add-Important ('恢复拨号优先：{0}' -f $(if ($line.Count) { $line[0].Trim() } else { '退出码 ' + $r.ExitCode }))
-    Update-Status -Fresh | Out-Null
+    if ($script:UiBusyDepth -gt 0) { return }
+    Enter-UiBusy
+    try {
+        $res = Invoke-RestoreDialPriority
+        $prefix = if ($res.Ok) { '恢复拨号优先：' } else { '恢复拨号优先失败：' }
+        Add-Important ($prefix + $res.Message)
+        Update-Status -Fresh | Out-Null
+    }
+    finally { Exit-UiBusy }
 })
 
 $btnBoth.Add_Click({
-    Add-LogLine '正在测双出口（每出口：2 个探针 + 出口源地址确认 + 5 秒网速）…… 约 15-20 秒'
-    [System.Windows.Forms.Application]::DoEvents()
-    $r = Invoke-Hidden -Target @($script:BothExitsPath, '-Once', '-Json') -TimeoutSeconds 240
+    if ($script:UiBusyDepth -gt 0) { return }
+    Enter-UiBusy
     try {
-        $j = $r.Output | ConvertFrom-Json
-        $dSpeed = if ($null -ne $j.dial.mbps) { ('{0:N2} Mbps' -f $j.dial.mbps) } elseif ($j.dial.speedNote) { $j.dial.speedNote } else { '—' }
-        $wSpeed = if ($null -ne $j.wifi.mbps) { ('{0:N2} Mbps' -f $j.wifi.mbps) } elseif ($j.wifi.speedNote) { $j.wifi.speedNote } else { '—' }
-        Add-Important ('  拨号  {0}  {1}  通过 {2}/{3}  测速 {4}  源={5}' -f $j.dial.ip, $(if ($j.dial.ok) { '可用' } else { '不可用' }), $j.dial.passed, $j.dial.total, $dSpeed, $j.dial.egress)
-        Add-Important ('  Wi-Fi {0}  {1}  通过 {2}/{3}  测速 {4}  源={5}' -f $j.wifi.ip, $(if ($j.wifi.ok) { '可用' } else { '不可用' }), $j.wifi.passed, $j.wifi.total, $wSpeed, $j.wifi.egress)
-        Add-Important ('  => {0}' -f $j.verdict)
-    }
-    catch {
-        $extra = if ($r.Error) { ('  错误：{0}' -f (($r.Error -replace "`r?`n", ' '))) } else { '' }
-        Add-Important ('测一轮失败：拿不到 JSON（退出码 {0}）。{1}原始输出：{2}' -f $r.ExitCode, $extra, ($r.Output -replace "`r?`n", ' '))
-    }
-    # 子进程的 stderr 单独存在 $r.Error 里（不能并进 stdout，否则 JSON 解析会被警告污染）。
-    # 里面典型的是"网络管理器正在运行"那条 WARN —— 按橙色显示。
-    if ($r.Error) {
-        foreach ($eLine in ($r.Error -split "`r?`n")) {
-            if ($eLine.Trim()) { Add-Important ('  [警告] {0}' -f $eLine.Trim()) }
+        Add-LogLine '正在测双出口（每出口：2 个探针 + 出口源地址确认 + 5 秒网速）…… 约 15-20 秒'
+        [System.Windows.Forms.Application]::DoEvents()
+        $r = Invoke-Hidden -Target @($script:BothExitsPath, '-Once', '-Json') -TimeoutSeconds 240
+        try {
+            $j = $r.Output | ConvertFrom-Json
+            $dSpeed = if ($null -ne $j.dial.mbps) { ('{0:N2} Mbps' -f $j.dial.mbps) } elseif ($j.dial.speedNote) { $j.dial.speedNote } else { '—' }
+            $wSpeed = if ($null -ne $j.wifi.mbps) { ('{0:N2} Mbps' -f $j.wifi.mbps) } elseif ($j.wifi.speedNote) { $j.wifi.speedNote } else { '—' }
+            Add-Important ('  拨号  {0}  {1}  通过 {2}/{3}  测速 {4}  源={5}' -f $j.dial.ip, $(if ($j.dial.ok) { '可用' } else { '不可用' }), $j.dial.passed, $j.dial.total, $dSpeed, $j.dial.egress)
+            Add-Important ('  Wi-Fi {0}  {1}  通过 {2}/{3}  测速 {4}  源={5}' -f $j.wifi.ip, $(if ($j.wifi.ok) { '可用' } else { '不可用' }), $j.wifi.passed, $j.wifi.total, $wSpeed, $j.wifi.egress)
+            Add-Important ('  => {0}' -f $j.verdict)
         }
+        catch {
+            $extra = if ($r.Error) { ('  错误：{0}' -f (($r.Error -replace "`r?`n", ' '))) } else { '' }
+            Add-Important ('测一轮失败：拿不到 JSON（退出码 {0}）。{1}原始输出：{2}' -f $r.ExitCode, $extra, ($r.Output -replace "`r?`n", ' '))
+        }
+        # 子进程的 stderr 单独存在 $r.Error 里（不能并进 stdout，否则 JSON 解析会被警告污染）。
+        # 里面典型的是"网络管理器正在运行"那条 WARN —— 按橙色显示。
+        if ($r.Error) {
+            foreach ($eLine in ($r.Error -split "`r?`n")) {
+                if ($eLine.Trim()) { Add-Important ('  [警告] {0}' -f $eLine.Trim()) }
+            }
+        }
+        Update-Status -Fresh | Out-Null
     }
-    Update-Status -Fresh | Out-Null
+    finally { Exit-UiBusy }
 })
 
 $btnDial.Add_Click({
-    $st = Get-StatusObject -Fresh
-    if ($st) { $script:LastStatus = $st }
-    elseif ($script:LastStatus) { $st = $script:LastStatus }
-    if (-not $st -or -not $st.dialName) {
-        Add-Important '拿不到拨号连接名，先点一下「重新检测」。'
-        return
-    }
+    if ($script:UiBusyDepth -gt 0) { return }
+    Enter-UiBusy
+    try {
+        $st = Get-StatusObject -Fresh
+        if ($st) { $script:LastStatus = $st }
+        elseif ($script:LastStatus) { $st = $script:LastStatus }
+        if (-not $st -or -not $st.dialName) {
+            Add-Important '拿不到拨号连接名，先点一下「重新检测」。'
+            return
+        }
 
-    if (-not $st.dialConnected) {
-        Add-LogLine ('拨号（{0}）现在是断开的，正在拨上…' -f $st.dialName)
-        & rasdial.exe $st.dialName | Out-Null
-        Add-Important ('  结果：rasdial 退出码 {0}。连上后拨号重新成为默认网关（电话簿开关 = {1}）。' -f $LASTEXITCODE, $st.parkSwitch)
+        if (-not $st.dialConnected) {
+            Add-LogLine ('拨号（{0}）现在是断开的，正在拨上…' -f $st.dialName)
+            [System.Windows.Forms.Application]::DoEvents()
+            $rd = Invoke-ProcessHidden -FilePath $script:RasdialExe -ArgumentList @($st.dialName) -TimeoutSeconds 45 -KeepStderr
+            $after = Update-Status -Fresh
+            if (-not $rd.Exited) {
+                Add-Important '  结果：rasdial 拨号超时（45 秒）。'
+            }
+            elseif ($rd.ExitCode -ne 0) {
+                Add-Important ('  结果：rasdial 拨号失败（退出码 {0}）。' -f $rd.ExitCode)
+            }
+            elseif ($after -and [string]$after.parkSwitch -eq '0') {
+                Add-Important '  结果：拨号已连上，但电话簿开关 = 0（停放态），当前不是默认网关；如需拨号优先请点「恢复拨号优先」。'
+            }
+            elseif ($after -and $after.dialConnected) {
+                Add-Important ('  结果：拨号已连上（{0}），当前为拨号优先（电话簿开关 = {1}）。' -f $after.dialIp, $after.parkSwitch)
+            }
+            else {
+                Add-Important '  结果：rasdial 返回 0，但刷新后未检测到拨号连接，请点「重新检测」确认。'
+            }
+        }
+        else {
+            Add-LogLine ('正在断开拨号（{0}）…' -f $st.dialName)
+            [System.Windows.Forms.Application]::DoEvents()
+            $rd = Invoke-ProcessHidden -FilePath $script:RasdialExe -ArgumentList @($st.dialName, '/disconnect') -TimeoutSeconds 45 -KeepStderr
+            $after = Update-Status -Fresh
+            if (-not $rd.Exited) {
+                Add-Important '  结果：rasdial 断开超时（45 秒）。'
+            }
+            elseif ($rd.ExitCode -ne 0) {
+                Add-Important ('  结果：rasdial 断开失败（退出码 {0}）。' -f $rd.ExitCode)
+            }
+            else {
+                $sw = if ($after) { [string]$after.parkSwitch } else { [string]$st.parkSwitch }
+                if ($sw -eq '0') {
+                    Add-Important '  结果：拨号已断开。电话簿开关仍为 0（停放态），下次拨上不会自动成为默认网关。'
+                }
+                else {
+                    Add-Important ('  结果：拨号已断开。电话簿开关不变（{0}），下次拨上仍是拨号优先。' -f $sw)
+                }
+            }
+        }
     }
-    else {
-        Add-LogLine ('正在断开拨号（{0}）…' -f $st.dialName)
-        & rasdial.exe $st.dialName /disconnect | Out-Null
-        Add-Important ('  结果：rasdial 退出码 {0}。流量现在走 Wi-Fi；电话簿开关不变（{1}），所以下次拨上来仍是拨号优先。' -f $LASTEXITCODE, $st.parkSwitch)
-    }
-    Update-Status -Fresh | Out-Null
+    finally { Exit-UiBusy }
 })
 
 # ------------------------------------------- 图标 / 退出（关窗守卫）
@@ -1007,47 +1516,84 @@ if (Test-Path -LiteralPath $iconPath) {
 }
 
 function Exit-App {
-    # 「是」= 退出，并把正在跑的模式一起停掉；「否」= 什么都不做。
-    # （原来是三选一、"是"反而表示"只关界面"，可 MessageBox 的按钮标签自带
-    #   "是/否"的固有含义，自定义语义很容易点反 —— 实测就点反了。）
-    $gameRunning = Test-ManagerRunning
-    $redialRunning = [bool]($script:RedialProc -and -not $script:RedialProc.HasExited)
-    if ($gameRunning -or $redialRunning) {
-        $names = @()
-        if ($gameRunning) { $names += '游戏模式' }
-        if ($redialRunning) { $names += '重拨模式' }
-        $msg = ('要退出吗？正在跑的 {0} 会一起停掉（管理器走优雅退出，把电话簿还原成拨号优先）。' -f ($names -join ' 和 '))
-        $answer = [System.Windows.Forms.MessageBox]::Show($msg, '退出', 'YesNo', 'Question')
-        if ($answer -ne 'Yes') { return }
-        if ($redialRunning) { [void](Stop-Redial -Reason '退出时一起停掉') }
-        if ($gameRunning) { [void](Stop-GameMode) }
+    # 「是」= 退出，并停掉正在跑的模式，且确保退出前电话簿恢复为拨号优先（IpPrioritizeRemote=1）。
+    if ($script:UiBusyDepth -gt 0) { return }
+    Enter-UiBusy
+    try {
+        $gameRunning = Test-ManagerRunning
+        $ownRedialRunning = Test-OwnRedialRunning
+        $preStatus = if (-not $gameRunning) { Get-StatusObject -Fresh } else { $script:LastStatus }
+        if ($preStatus) { $script:LastStatus = $preStatus }
+        $isParked = [bool]($preStatus -and [string]$preStatus.parkSwitch -eq '0')
+
+        if ($gameRunning -or $ownRedialRunning -or $isParked) {
+            $names = @()
+            if ($gameRunning) { $names += '游戏模式' }
+            if ($ownRedialRunning) { $names += '重拨模式' }
+            $msg = if ($names.Count -gt 0) {
+                '要退出吗？正在跑的 {0} 会一起停掉，并在退出前确保电话簿还原为拨号优先（IpPrioritizeRemote=1）。' -f ($names -join ' 和 ')
+            }
+            else {
+                '当前检测到电话簿仍处于停放态（IpPrioritizeRemote=0）。退出时会自动恢复拨号优先（IpPrioritizeRemote=1），确定退出吗？'
+            }
+            $answer = [System.Windows.Forms.MessageBox]::Show($msg, '退出', 'YesNo', 'Question')
+            if ($answer -ne 'Yes') { return }
+        }
+
+        if ($ownRedialRunning) {
+            [void](Stop-Redial -Reason '退出时一起停掉')
+        }
+
+        if ($gameRunning) {
+            while ($true) {
+                $stopRes = Stop-GameMode
+                if ($stopRes -eq 'stopped' -or $stopRes -eq 'not-running') {
+                    Add-Important '退出前已停止游戏模式。'
+                    break
+                }
+                # 超时时严禁静默关窗孤立后台管理器：提示重试或取消退出，保持窗口打开。
+                Add-Important '退出中止：停止游戏模式超时，后台管理器仍在运行。'
+                $retry = [System.Windows.Forms.MessageBox]::Show(
+                    ('停止游戏模式超时（30 秒），后台管理器仍在运行。' + [Environment]::NewLine + [Environment]::NewLine +
+                     '为避免孤立后台进程或让电话簿停留在停放态，本次已取消退出。' + [Environment]::NewLine +
+                     '点击「重试」继续等待停止，或点击「取消」留在界面。'),
+                    '停止游戏模式超时', 'RetryCancel', 'Warning')
+                if ($retry -ne 'Retry') { return }
+            }
+        }
+
+        # 无论游戏模式之前是否在跑，退出前都确认真实状态：只要仍停放在 0，就自动恢复拨号优先。
+        $postStatus = if ($gameRunning -or $ownRedialRunning -or -not $preStatus) {
+            Get-StatusObject -Fresh
+        }
+        else {
+            $preStatus
+        }
+        if ($postStatus) { $script:LastStatus = $postStatus }
+        $restoredOk = Restore-DialPriorityIfParked -Status $postStatus
+        if (-not $restoredOk) {
+            $forceExit = [System.Windows.Forms.MessageBox]::Show(
+                ('退出前自动恢复拨号优先失败（电话簿可能仍处于 IpPrioritizeRemote=0）。' + [Environment]::NewLine +
+                 '仍要强制退出吗？选「否」将留在界面，可查看日志或稍后重试。'),
+                '恢复拨号优先失败', 'YesNo', 'Warning')
+            if ($forceExit -ne 'Yes') { return }
+        }
+
+        Remove-RedialStdinFile
+        $script:ReallyExiting = $true
+        try { Add-LogLine '正在退出。' } catch { }
+        try { $timer.Stop() } catch { }
+        $form.Close()
     }
-    $script:ReallyExiting = $true
-    try { Add-LogLine '正在退出。' } catch { }
-    try { $timer.Stop() } catch { }
-    $form.Close()
+    finally {
+        Exit-UiBusy
+    }
 }
 
-# 真正退出的开关：Exit-App 置它让 FormClosing 放行（正常关窗的守卫见下面的 Update-CloseButton）
+# 真正退出的开关：Exit-App 或 FormClosing 收尾通过后置它放行。
 $script:ReallyExiting = $false
 
 $btnExit.Add_Click({ Exit-App })
-
-# --- 标题栏 X 的守卫 --------------------------------------------------------
-# WinForms 没法只把标题栏那个 X 变灰（它是系统画的非客户区按钮），所以两层配合：
-#   1) 系统菜单里的「关闭」置灰/启用 —— Alt+Space→关闭 会灰掉、点不动；
-#   2) FormClosing 里拦下关闭并弹提示 —— 这层是真正保证行为的，即使第 1 层没生效。
-# 有任一模式在跑就禁用；没活动才允许正常关窗。
-Add-Type -Namespace Win32 -Name Frame -MemberDefinition @'
-[DllImport("user32.dll")] public static extern IntPtr GetSystemMenu(IntPtr hWnd, bool bRevert);
-[DllImport("user32.dll")] public static extern bool EnableMenuItem(IntPtr hMenu, uint uIDEnableItem, uint uEnable);
-public static void SetCloseEnabled(IntPtr hwnd, bool enabled) {
-    IntPtr menu = GetSystemMenu(hwnd, false);
-    if (menu == IntPtr.Zero) return;
-    // MF_BYCOMMAND=0；MF_GRAYED(0x1)|MF_DISABLED(0x2)=0x3；SC_CLOSE=0xF060
-    EnableMenuItem(menu, 0xF060, enabled ? 0u : 0x3u);
-}
-'@
 
 function Update-CloseButton {
     param([bool]$AllowClose)
@@ -1058,6 +1604,7 @@ function Update-CloseButton {
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
 $timer.Add_Tick({
+    if ($script:UiBusyDepth -gt 0) { return }
     Update-Status | Out-Null
     Update-Redial
 })
@@ -1068,6 +1615,9 @@ $form.Add_Shown({
         $s = Update-Status -Fresh
         Update-AutoStartSwitch
         Add-LogLine '界面已就绪。'
+        if ($script:AppIdResult -ne 0) {
+            Add-LogLine ('[提示] 设置任务栏 AppUserModelID 返回 0x{0:X8}（不影响功能）。' -f $script:AppIdResult)
+        }
         if ($s -and -not $s.wifiAlive) {
             Add-Important '提示：Wi-Fi（热点）当前不可用 —— 游戏模式暂时开不了，重拨模式和其它按钮照常可用。'
         }
@@ -1077,9 +1627,13 @@ $form.Add_Shown({
 
 $form.Add_FormClosing({
     param($sender, $e)
-    # 「退出」按钮走的是 ReallyExiting：它会先尽量把模式停掉再要求关闭 —— 这里放行。
+    # 「退出」按钮或本回调收尾通过后走的是 ReallyExiting：这里放行。
     if ($script:ReallyExiting) {
         $timer.Stop()
+        return
+    }
+    if ($script:UiBusyDepth -gt 0) {
+        $e.Cancel = $true
         return
     }
     # 有任一模式在跑：不给关。托盘已经去掉了，关掉就没人知道模式还活着。
@@ -1087,19 +1641,52 @@ $form.Add_FormClosing({
     #   1) 这里直接拦下关闭并弹提示（真正保证行为的一层）；
     #   2) Update-CloseButton 把系统菜单里的「关闭」置灰（Alt+Space→关闭 同样点不动）。
     $gameRunning = Test-ManagerRunning
-    $redialRunning = [bool]($script:RedialProc -and -not $script:RedialProc.HasExited)
-    if ($gameRunning -or $redialRunning) {
+    $ownRedialRunning = Test-OwnRedialRunning
+    if ($gameRunning -or $ownRedialRunning) {
         $e.Cancel = $true
         $names = @()
         if ($gameRunning) { $names += '游戏模式' }
-        if ($redialRunning) { $names += '重拨模式' }
+        if ($ownRedialRunning) { $names += '重拨模式' }
         [System.Windows.Forms.MessageBox]::Show(
             ('还有 {0} 在跑，窗口关不掉。先关掉它，或者点最下面的「退出」（会问你要不要一起停掉）。' -f ($names -join ' 和 ')),
             '先别关', 'OK', 'Information') | Out-Null
         return
     }
-    # 没有活动：正常关闭
-    $timer.Stop()
+    # 没有活动模式：关闭前同样检查 parkSwitch，若仍停在 0 则自动恢复拨号优先！
+    Enter-UiBusy
+    try {
+        $st = Get-StatusObject -Fresh
+        if ($st) { $script:LastStatus = $st }
+        if ($st -and [string]$st.parkSwitch -eq '0') {
+            $restoredOk = Restore-DialPriorityIfParked -Status $st
+            if (-not $restoredOk) {
+                $forceClose = [System.Windows.Forms.MessageBox]::Show(
+                    ('关闭前自动恢复拨号优先失败（电话簿可能仍处于 IpPrioritizeRemote=0）。' + [Environment]::NewLine +
+                     '仍要关闭窗口吗？选「否」将留在界面，可查看日志或稍后重试。'),
+                    '恢复拨号优先失败', 'YesNo', 'Warning')
+                if ($forceClose -ne 'Yes') {
+                    $e.Cancel = $true
+                    return
+                }
+            }
+        }
+        Remove-RedialStdinFile
+        $script:ReallyExiting = $true
+        $timer.Stop()
+    }
+    finally {
+        Exit-UiBusy
+    }
 })
 
-[void]$form.ShowDialog()
+try {
+    [void]$form.ShowDialog()
+}
+finally {
+    try { $timer.Stop(); $timer.Dispose() } catch { }
+    Remove-RedialStdinFile
+    if ($script:GuiMutex) {
+        if ($script:GuiMutexOwned) { try { $script:GuiMutex.ReleaseMutex() } catch { } }
+        try { $script:GuiMutex.Dispose() } catch { }
+    }
+}

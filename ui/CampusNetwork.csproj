@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows7.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>CampusNetwork</AssemblyName>
+    <RootNamespace>CampusNetwork</RootNamespace>
+    <ApplicationManifest>..\app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\app.ico</ApplicationIcon>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\CampusNetworkUI.ps1" LogicalName="scripts.CampusNetworkUI.ps1" />
+    <EmbeddedResource Include="..\Switch-NetworkPath.ps1" LogicalName="scripts.Switch-NetworkPath.ps1" />
+    <EmbeddedResource Include="..\Test-CampusExit.ps1" LogicalName="scripts.Test-CampusExit.ps1" />
+    <EmbeddedResource Include="..\Test-BothExits.ps1" LogicalName="scripts.Test-BothExits.ps1" />
+    <EmbeddedResource Include="..\Set-AutoStart.ps1" LogicalName="scripts.Set-AutoStart.ps1" />
+    <EmbeddedResource Include="..\Redial-UntilCampusReady.ps1" LogicalName="scripts.Redial-UntilCampusReady.ps1" />
+    <EmbeddedResource Include="..\app.ico" LogicalName="scripts.app.ico" />
+  </ItemGroup>
+
+</Project>

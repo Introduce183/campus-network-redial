@@ -1,25 +1,29 @@
 ﻿<#
 .SYNOPSIS
-把 CampusNetworkUI.ps1 和引擎脚本打进一个单文件 CampusNetwork.exe。
+构建单文件 CampusNetwork.exe（默认：.NET 8 + lepoco/wpfui 4.3 Windows 11 Fluent Design 2 现代异步界面；可选 -LegacyWinForms 回退旧版）。
 
 .DESCRIPTION
-用 Windows 自带的 csc.exe（.NET Framework 4.8）编译 host.cs，脚本作为**内嵌资源**一起打进 exe：
+默认调用 .NET 8 SDK（dotnet publish）编译 ui\CampusNetwork.csproj：
+  - 使用 lepoco/wpfui 4.3.0（Windows 11 Fluent Design 2，原生 Acrylic / Mica / Tabbed 材质与浅/暗主题）；
+  - 进程内原生异步状态检测（<30ms），所有脚本操作后台异步执行，UI 永不卡死；
+  - 将全部 6 个 .ps1 脚本与 app.ico 以 scripts.* 内嵌进同一个单文件 CampusNetwork.exe。
 
-    csc /target:winexe /win32manifest:app.manifest /resource:<脚本>,scripts.<脚本> ...
-
-本机没有 .NET SDK、没有 PS2EXE、没有 NSIS —— in-box 的 csc.exe 是唯一能完全离线出 exe 的路子。
-exe 本身不含业务逻辑，它启动时把脚本解到 %LOCALAPPDATA%\CampusNetworkRedial\scripts 再跑 GUI。
+如在无 .NET 8 SDK 的机器上，可传 -LegacyWinForms 使用系统自带 .NET 4.8 csc.exe 编译 host.cs。
 
 .PARAMETER OutPath
 输出路径。默认是仓库根目录下的 CampusNetwork.exe。
 
+.PARAMETER LegacyWinForms
+使用旧版 host.cs + csc.exe（.NET 4.8）打包 WinForms 界面。
+
 .PARAMETER SkipVerify
-跳过编译后自检（一般不必要，自检很快）。
+跳过编译后自检。
 #>
 
 [CmdletBinding()]
 param(
     [string]$OutPath,
+    [switch]$LegacyWinForms,
     [switch]$SkipVerify
 )
 
@@ -27,7 +31,6 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (-not $OutPath) { $OutPath = Join-Path $root 'CampusNetwork.exe' }
 
-# 打进 exe 的脚本。host.cs 是用 "scripts." 前缀扫内嵌资源的，所以这里加文件不用改 host.cs。
 $scripts = @(
     'CampusNetworkUI.ps1'
     'Switch-NetworkPath.ps1'
@@ -37,10 +40,18 @@ $scripts = @(
     'Redial-UntilCampusReady.ps1'
 )
 
-# 图标（app.ico）若在就打进 exe：既当 exe 的文件图标，也解压出来给窗口和托盘用。没有也能编。
 $assets = @($scripts)
 $iconPath = Join-Path $root 'app.ico'
 if (Test-Path -LiteralPath $iconPath) { $assets += 'app.ico' }
+$manifest = Join-Path $root 'app.manifest'
+
+function Find-DotNet {
+    $cmd = Get-Command dotnet -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $fallback = 'C:\Program Files\dotnet\dotnet.exe'
+    if (Test-Path -LiteralPath $fallback) { return $fallback }
+    return $null
+}
 
 function Find-Csc {
     $candidates = @(
@@ -54,17 +65,11 @@ function Find-Csc {
 }
 
 Write-Output '=== 前置检查 ==='
-$csc = Find-Csc
-Write-Output ("csc   : {0}" -f $csc)
-Write-Output ("        {0}" -f (Get-Item -LiteralPath $csc).VersionInfo.FileVersion)
-
 $missing = @()
 foreach ($s in $assets) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $s))) { $missing += $s }
 }
-$manifest = Join-Path $root 'app.manifest'
 if (-not (Test-Path -LiteralPath $manifest)) { $missing += 'app.manifest' }
-if (-not (Test-Path -LiteralPath (Join-Path $root 'host.cs'))) { $missing += 'host.cs' }
 if ($missing.Count) {
     throw ("缺少源文件，无法编译：{0}" -f ($missing -join ', '))
 }
@@ -74,66 +79,142 @@ foreach ($s in $assets) {
     Write-Output ('  {0,-30} {1,8} 字节' -f $s, $f.Length)
 }
 
-Write-Output ''
-Write-Output '=== 编译 ==='
-if (Test-Path -LiteralPath $OutPath) {
+$tmpOut = $OutPath + '.new'
+if (Test-Path -LiteralPath $tmpOut) {
+    Remove-Item -LiteralPath $tmpOut -Force -ErrorAction Stop
+}
+
+$wpfProj = Join-Path $root 'ui\CampusNetwork.csproj'
+$useWpf = (-not $LegacyWinForms) -and (Test-Path -LiteralPath $wpfProj)
+
+try {
+    if ($useWpf) {
+        $dotnet = Find-DotNet
+        if (-not $dotnet) {
+            throw '找不到 dotnet SDK。请安装 .NET 8 SDK，或加 -LegacyWinForms 使用旧版 csc.exe 编译。'
+        }
+        $sdks = & $dotnet --list-sdks 2>$null
+        if (-not $sdks) {
+            throw '已安装 dotnet 运行时但未找到 SDK。请安装 .NET 8 SDK，或加 -LegacyWinForms。'
+        }
+        Write-Output ("dotnet: {0}" -f $dotnet)
+        Write-Output ("        SDK: {0}" -f (($sdks | Select-Object -First 1)))
+
+        Write-Output ''
+        Write-Output '=== 编译（.NET 8 + lepoco/wpfui 4.3 原生单文件发布） ==='
+
+        $pubDir = Join-Path $root 'ui\bin\Release\net8.0-windows7.0\win-x64\publish'
+        & $dotnet publish $wpfProj -c Release -r win-x64 --nologo -p:PublishSingleFile=true -p:SelfContained=false -p:IncludeNativeLibrariesForSelfExtract=true
+        if ($LASTEXITCODE -ne 0) { throw ("dotnet publish 失败，退出码 {0}" -f $LASTEXITCODE) }
+
+        $pubExe = Join-Path $pubDir 'CampusNetwork.exe'
+        if (-not (Test-Path -LiteralPath $pubExe)) { throw ("未找到发布产物：{0}" -f $pubExe) }
+        Copy-Item -LiteralPath $pubExe -Destination $tmpOut -Force
+
+        if (-not $SkipVerify) {
+            Write-Output ''
+            Write-Output '=== 自检 ==='
+            $managedDll = Join-Path $root 'ui\bin\Release\net8.0-windows7.0\win-x64\CampusNetwork.dll'
+            if (-not (Test-Path -LiteralPath $managedDll)) { throw ("未找到受管程序集：{0}" -f $managedDll) }
+
+            $dllBytes = [IO.File]::ReadAllBytes($managedDll)
+            $exeBytes = [IO.File]::ReadAllBytes($tmpOut)
+            $ascii = [Text.Encoding]::ASCII.GetString($exeBytes)
+            if ($ascii -notmatch 'requireAdministrator') {
+                throw 'exe 里没找到 requireAdministrator 清单。'
+            }
+            if ($ascii -notmatch 'PerMonitorV2') {
+                throw 'exe 里没找到 PerMonitorV2 高分屏清单。'
+            }
+            Write-Output '  管理员清单 requireAdministrator ✓'
+            Write-Output '  高分屏清单 PerMonitorV2 ✓'
+
+            $dllText = [Text.Encoding]::ASCII.GetString($dllBytes)
+            $missingRes = @()
+            foreach ($a in $assets) {
+                if (-not $dllText.Contains('scripts.' + $a)) { $missingRes += ('scripts.' + $a) }
+            }
+            if ($missingRes.Count) {
+                throw ('内嵌资源缺失：{0}' -f ($missingRes -join ', '))
+            }
+            Write-Output ('  内嵌资源 {0}/{1} ✓' -f $assets.Count, $assets.Count)
+        }
+    }
+    else {
+        $csc = Find-Csc
+        Write-Output ("csc   : {0}" -f $csc)
+        Write-Output ("        {0}" -f (Get-Item -LiteralPath $csc).VersionInfo.FileVersion)
+        if (-not (Test-Path -LiteralPath (Join-Path $root 'host.cs'))) {
+            throw '缺少 host.cs，无法使用 -LegacyWinForms 编译。'
+        }
+
+        Write-Output ''
+        Write-Output '=== 编译（旧版 .NET 4.8 host.cs） ==='
+        $cscArgs = @(
+            '/nologo'
+            '/target:winexe'
+            '/optimize+'
+            '/platform:anycpu'
+            '/codepage:65001'
+            ('/win32manifest:' + $manifest)
+            ('/out:' + $tmpOut)
+        )
+        if (Test-Path -LiteralPath $iconPath) { $cscArgs += ('/win32icon:' + $iconPath) }
+        foreach ($s in $assets) {
+            $cscArgs += ('/resource:{0},scripts.{1}' -f (Join-Path $root $s), $s)
+        }
+        $cscArgs += (Join-Path $root 'host.cs')
+
+        & $csc @cscArgs
+        if ($LASTEXITCODE -ne 0) { throw ("编译失败，csc 退出码 {0}" -f $LASTEXITCODE) }
+
+        if (-not $SkipVerify) {
+            Write-Output ''
+            Write-Output '=== 自检 ==='
+            $bytes = [IO.File]::ReadAllBytes($tmpOut)
+            $expected = @($assets | ForEach-Object { 'scripts.' + $_ })
+            $asm = $null
+            try { $asm = [System.Reflection.Assembly]::ReflectionOnlyLoad($bytes) }
+            catch [System.IO.FileLoadException] { $asm = [System.Reflection.Assembly]::Load($bytes) }
+            $actual = @($asm.GetManifestResourceNames())
+            $missingRes = @($expected | Where-Object { $actual -notcontains $_ })
+            if ($missingRes.Count) { throw ('内嵌资源缺失：{0}' -f ($missingRes -join ', ')) }
+            Write-Output ('  内嵌资源 {0}/{1} ✓' -f $actual.Count, $expected.Count)
+            $ascii = [Text.Encoding]::ASCII.GetString($bytes)
+            if ($ascii -notmatch 'requireAdministrator') { throw 'exe 里没找到 requireAdministrator 清单。' }
+            Write-Output '  管理员清单 requireAdministrator ✓'
+        }
+    }
+
     try {
-        Remove-Item -LiteralPath $OutPath -Force -ErrorAction Stop
+        Move-Item -LiteralPath $tmpOut -Destination $OutPath -Force -ErrorAction Stop
     }
     catch {
-        # 常见原因就是"exe 正在运行"：Windows 不让覆盖正在执行的 exe。
-        throw ("删不掉旧的 {0} —— 多半是 CampusNetwork.exe 正在运行（或被杀软锁着）。先关掉它再重编。原始错误：{1}" -f $OutPath, $_.Exception.Message)
+        # If CampusNetwork.exe is currently running (elevated), use Windows NTFS atomic rename hot-swap
+        $oldOut = $OutPath + '.old'
+        if (Test-Path -LiteralPath $oldOut) {
+            Remove-Item -LiteralPath $oldOut -Force -ErrorAction SilentlyContinue
+        }
+        try {
+            Move-Item -LiteralPath $OutPath -Destination $oldOut -Force -ErrorAction Stop
+            Move-Item -LiteralPath $tmpOut -Destination $OutPath -Force -ErrorAction Stop
+            Write-Output '  检测到旧版窗口仍在运行，已自动通过 NTFS 热替换写入新版（旧文件暂存为 .old）。'
+        }
+        catch {
+            throw ("替换 {0} 失败：{1}" -f $OutPath, $_.Exception.Message)
+        }
     }
 }
-
-$cscArgs = @(
-    '/nologo'
-    '/target:winexe'
-    '/optimize+'
-    '/platform:anycpu'
-    '/codepage:65001'                       # host.cs 里有中文，明确按 UTF-8 读
-    ('/win32manifest:' + $manifest)
-    ('/out:' + $OutPath)
-)
-if (Test-Path -LiteralPath $iconPath) { $cscArgs += ('/win32icon:' + $iconPath) }
-foreach ($s in $assets) {
-    $cscArgs += ('/resource:{0},scripts.{1}' -f (Join-Path $root $s), $s)
+finally {
+    if (Test-Path -LiteralPath $tmpOut) {
+        Remove-Item -LiteralPath $tmpOut -Force -ErrorAction SilentlyContinue
+    }
 }
-$cscArgs += (Join-Path $root 'host.cs')
-
-Write-Output ('csc {0}' -f ($cscArgs -join ' '))
-& $csc @cscArgs
-if ($LASTEXITCODE -ne 0) { throw ("编译失败，csc 退出码 {0}" -f $LASTEXITCODE) }
-
-if (-not (Test-Path -LiteralPath $OutPath)) { throw '编译没报错，但输出文件不存在。' }
 
 $exe = Get-Item -LiteralPath $OutPath
 Write-Output ''
 Write-Output ("=== 产物 ===`n{0}`n{1} 字节 ({2:N1} KB)" -f $exe.FullName, $exe.Length, ($exe.Length / 1KB))
-
-if (-not $SkipVerify) {
-    Write-Output ''
-    Write-Output '=== 自检 ==='
-
-    # 1) 内嵌资源齐不齐（反射读元数据，不执行 exe）
-    $expected = @($assets | ForEach-Object { 'scripts.' + $_ })
-    $actual = @([System.Reflection.Assembly]::ReflectionOnlyLoadFrom($OutPath).GetManifestResourceNames())
-    $missingRes = @($expected | Where-Object { $actual -notcontains $_ })
-    if ($missingRes.Count) {
-        throw ('内嵌资源缺失：{0}' -f ($missingRes -join ', '))
-    }
-    Write-Output ('  内嵌资源 {0}/{1} ✓' -f $actual.Count, $expected.Count)
-
-    # 2) 清单里确实要求管理员（决定"双击只弹一次 UAC"）。RT_MANIFEST 是明文嵌进 PE 的。
-    $bytes = [IO.File]::ReadAllBytes($OutPath)
-    $ascii = [Text.Encoding]::ASCII.GetString($bytes)
-    if ($ascii -notmatch 'requireAdministrator') {
-        throw 'exe 里没找到 requireAdministrator 清单 —— 双击不会提权，脚本还得自己弹 UAC。'
-    }
-    Write-Output '  管理员清单 requireAdministrator ✓'
-}
-
 Write-Output ''
-Write-Output '好了。双击这个 exe 即可（只弹一次 UAC）。'
+Write-Output '好了。双击这个 exe 即可（只弹一次 UAC，WPF-UI + 液态玻璃现代异步界面）。'
 Write-Output '脚本会解到 %LOCALAPPDATA%\CampusNetworkRedial\scripts，日志在它的 logs\ 下。'
 Write-Output '想手动看/改脚本副本：CampusNetwork.exe -ExtractScripts <目录>'

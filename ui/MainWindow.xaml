@@ -1,0 +1,1007 @@
+<ui:FluentWindow x:Class="CampusNetwork.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:svc="clr-namespace:CampusNetwork.Services"
+                 Title="校园网网络管理器"
+                 Width="720"
+                 Height="850"
+                 MinWidth="650"
+                 MinHeight="750"
+                 WindowStartupLocation="CenterScreen"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="Acrylic"
+                 WindowCornerPreference="Round"
+                 FontFamily="Microsoft YaHei UI, Segoe UI"
+                 Closing="Window_Closing">
+
+    <ui:FluentWindow.Resources>
+        <!-- Hover-aware Win11 Settings Row style -->
+        <Style x:Key="SettingsRowBorderStyle" TargetType="Border">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Subtle breathing pulse for Hero status icon when actively working -->
+        <Storyboard x:Key="HeroPulseStoryboard" RepeatBehavior="Forever">
+            <DoubleAnimation Storyboard.TargetName="HeroPulseScale"
+                             Storyboard.TargetProperty="ScaleX"
+                             From="1.0" To="1.30" Duration="0:0:1.6">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetName="HeroPulseScale"
+                             Storyboard.TargetProperty="ScaleY"
+                             From="1.0" To="1.30" Duration="0:0:1.6">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetName="HeroPulseRing"
+                             Storyboard.TargetProperty="Opacity"
+                             From="0.55" To="0.0" Duration="0:0:1.6">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
+    </ui:FluentWindow.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Native Windows 11 Fluent TitleBar (Borderless ghost controls) -->
+        <ui:TitleBar x:Name="AppTitleBar"
+                     Grid.Row="0"
+                     Height="44"
+                     Title="校园网网络管理器"
+                     ShowMaximize="False"
+                     ShowMinimize="True"
+                     ShowClose="True">
+            <ui:TitleBar.Icon>
+                <ui:SymbolIcon Symbol="ShieldCheckmark20"
+                               Filled="True"
+                               FontSize="18"
+                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+            </ui:TitleBar.Icon>
+            <ui:TitleBar.TrailingContent>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                    <ui:Button x:Name="BtnBackdrop"
+                               Appearance="Transparent"
+                               BorderThickness="0"
+                               Height="28"
+                               Padding="9,0"
+                               Margin="0,0,2,0"
+                               CornerRadius="6"
+                               FontSize="11.5"
+                               ToolTip="切换窗口材质：透明磨砂 (Acrylic) / 云母 (Mica) / 深云母 (Tabbed)"
+                               Icon="{ui:SymbolIcon Sparkle20}"
+                               Content="磨砂"
+                               Click="BtnBackdrop_Click" />
+                    <ui:Button x:Name="BtnTheme"
+                               Appearance="Transparent"
+                               BorderThickness="0"
+                               Height="28"
+                               Padding="9,0"
+                               CornerRadius="6"
+                               FontSize="11.5"
+                               ToolTip="切换浅色 / 暗夜主题"
+                               Icon="{ui:SymbolIcon WeatherMoon20}"
+                               Content="暗夜"
+                               Click="BtnTheme_Click" />
+                </StackPanel>
+            </ui:TitleBar.TrailingContent>
+        </ui:TitleBar>
+
+        <!-- Main Workspace -->
+        <Grid Grid.Row="1" Margin="18,4,18,18">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- 1. Hero Status Banner with Rounded Ambient Glow & Live Pulse Halo -->
+            <Border x:Name="HeroCardBorder"
+                    Grid.Row="0"
+                    CornerRadius="12"
+                    svc:FluentReveal.Mode="Card"
+                    svc:FluentReveal.CornerRadius="12"
+                    Margin="0,0,0,12"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <Grid>
+                    <!-- Rounded ambient gradient matching card radius (zero corner bleed) -->
+                    <Border CornerRadius="11" IsHitTestVisible="False" Opacity="0.14">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.4">
+                                <GradientStop x:Name="HeroGlowStop" Color="#0EA5E9" Offset="0" />
+                                <GradientStop Color="Transparent" Offset="0.55" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+
+                    <!-- Sleek left semantic accent bar -->
+                    <Border x:Name="HeroAccentBar"
+                            Width="3"
+                            HorizontalAlignment="Left"
+                            Margin="0,15,0,15"
+                            CornerRadius="0,2,2,0"
+                            Background="#0EA5E9" />
+
+                    <Grid Margin="16,14,16,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Icon Tile + Breathing Pulse Ring -->
+                        <Grid Grid.Column="0" Width="46" Height="46" Margin="0,0,14,0" VerticalAlignment="Center">
+                            <Border x:Name="HeroPulseRing"
+                                    CornerRadius="12"
+                                    BorderThickness="2"
+                                    BorderBrush="#0EA5E9"
+                                    Opacity="0"
+                                    RenderTransformOrigin="0.5,0.5"
+                                    IsHitTestVisible="False">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="HeroPulseScale" ScaleX="1" ScaleY="1" />
+                                </Border.RenderTransform>
+                            </Border>
+
+                            <Border x:Name="HeroIconTile"
+                                    CornerRadius="11"
+                                    Background="#220EA5E9">
+                                <ui:SymbolIcon x:Name="HeroIcon"
+                                               Symbol="Globe20"
+                                               Filled="True"
+                                               FontSize="22"
+                                               Foreground="#0EA5E9" />
+                            </Border>
+                        </Grid>
+
+                        <!-- Hero Headline + Pill + Telemetry -->
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtHeroTitle"
+                                           Text="正在检测网络状态…"
+                                           FontSize="16.5"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <Border x:Name="HeroBadgeBorder"
+                                        CornerRadius="10"
+                                        Padding="9,2.5"
+                                        Margin="10,0,0,0"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                    <TextBlock x:Name="TxtHeroBadge"
+                                               Text="检测中"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </StackPanel>
+
+                            <TextBlock x:Name="TxtHeroSub"
+                                       Text="默认承载：检测中 · 电话簿：未读到 · 更新 --:--:--"
+                                       FontSize="12"
+                                       Margin="0,5,0,0"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+
+                        <ui:Button x:Name="BtnRefresh"
+                                   Grid.Column="2"
+                                   Appearance="Secondary"
+                                   CornerRadius="8"
+                                   svc:FluentReveal.Mode="Button"
+                                   svc:FluentReveal.CornerRadius="8"
+                                   Height="34"
+                                   Padding="13,0"
+                                   Icon="{ui:SymbolIcon ArrowSync20}"
+                                   Content="重新检测"
+                                   ToolTip="立即刷新网卡、路由表并实测当前真实出站源地址"
+                                   VerticalAlignment="Center"
+                                   Click="BtnRefresh_Click" />
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- 2. Dual Exit Bento Cards (Clean Inset Active Sheen + Click-to-Copy IP) -->
+            <Grid Grid.Row="1" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Dial KPI Card -->
+                <Border x:Name="DialCardBorder"
+                        Grid.Column="0"
+                        CornerRadius="12"
+                        svc:FluentReveal.Mode="Card"
+                        svc:FluentReveal.CornerRadius="12"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <!-- Inset top active indicator pill (never clips outside rounded corner) -->
+                        <Border x:Name="DialActiveBar"
+                                Height="3"
+                                Margin="20,0,20,0"
+                                CornerRadius="0,0,3,3"
+                                VerticalAlignment="Top"
+                                Background="#10B981"
+                                Visibility="Collapsed" />
+
+                        <StackPanel Margin="14,14,14,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border x:Name="DialIconTile"
+                                        Grid.Column="0"
+                                        Width="36"
+                                        Height="36"
+                                        CornerRadius="9"
+                                        Margin="0,0,11,0"
+                                        Background="#1F0078D4">
+                                    <ui:SymbolIcon Symbol="Globe20"
+                                                   Filled="True"
+                                                   FontSize="17"
+                                                   Foreground="#0078D4" />
+                                </Border>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <TextBlock x:Name="TxtDialName"
+                                               Text="校园网拨号"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="TxtDialIp"
+                                               Text="未连接"
+                                               Cursor="Hand"
+                                               ToolTip="点击复制 IPv4 地址"
+                                               MouseLeftButtonUp="TxtDialIp_Click"
+                                               FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                               FontSize="16"
+                                               FontWeight="SemiBold"
+                                               Margin="0,1,0,0"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                </StackPanel>
+
+                                <Border x:Name="DialBadgeBorder"
+                                        Grid.Column="2"
+                                        CornerRadius="9"
+                                        Padding="8.5,2.5"
+                                        VerticalAlignment="Top"
+                                        Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                    <TextBlock x:Name="TxtDialBadge"
+                                               Text="检测中"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </Grid>
+
+                            <Border Height="1"
+                                    Margin="0,11,0,9"
+                                    Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TxtDialSwitch"
+                                           Grid.Column="0"
+                                           Text="电话簿：未读到"
+                                           FontSize="11.5"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <Border x:Name="DialSpeedChip"
+                                        Grid.Column="1"
+                                        CornerRadius="6"
+                                        Padding="7,2"
+                                        Margin="8,0,0,0"
+                                        Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                    <TextBlock x:Name="TxtDialSpeed"
+                                               Text="测速 —"
+                                               FontSize="11"
+                                               FontWeight="Medium"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Wi-Fi KPI Card -->
+                <Border x:Name="WifiCardBorder"
+                        Grid.Column="2"
+                        CornerRadius="12"
+                        svc:FluentReveal.Mode="Card"
+                        svc:FluentReveal.CornerRadius="12"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <Border x:Name="WifiActiveBar"
+                                Height="3"
+                                Margin="20,0,20,0"
+                                CornerRadius="0,0,3,3"
+                                VerticalAlignment="Top"
+                                Background="#0EA5E9"
+                                Visibility="Collapsed" />
+
+                        <StackPanel Margin="14,14,14,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border x:Name="WifiIconTile"
+                                        Grid.Column="0"
+                                        Width="36"
+                                        Height="36"
+                                        CornerRadius="9"
+                                        Margin="0,0,11,0"
+                                        Background="#1F6366F1">
+                                    <ui:SymbolIcon Symbol="Wifi120"
+                                                   Filled="True"
+                                                   FontSize="17"
+                                                   Foreground="#6366F1" />
+                                </Border>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <TextBlock x:Name="TxtWifiName"
+                                               Text="Wi-Fi 保底热点"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="TxtWifiIp"
+                                               Text="未连接"
+                                               Cursor="Hand"
+                                               ToolTip="点击复制 IPv4 地址"
+                                               MouseLeftButtonUp="TxtWifiIp_Click"
+                                               FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                               FontSize="16"
+                                               FontWeight="SemiBold"
+                                               Margin="0,1,0,0"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                </StackPanel>
+
+                                <Border x:Name="WifiBadgeBorder"
+                                        Grid.Column="2"
+                                        CornerRadius="9"
+                                        Padding="8.5,2.5"
+                                        VerticalAlignment="Top"
+                                        Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                    <TextBlock x:Name="TxtWifiBadge"
+                                               Text="检测中"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </Grid>
+
+                            <Border Height="1"
+                                    Margin="0,11,0,9"
+                                    Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TxtWifiGw"
+                                           Grid.Column="0"
+                                           Text="网关：—"
+                                           FontSize="11.5"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <Border x:Name="WifiSpeedChip"
+                                        Grid.Column="1"
+                                        CornerRadius="6"
+                                        Padding="7,2"
+                                        Margin="8,0,0,0"
+                                        Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                    <TextBlock x:Name="TxtWifiSpeed"
+                                               Text="测速 —"
+                                               FontSize="11"
+                                               FontWeight="Medium"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- 3. Mode Control Center (High-Contrast Sliding Segmented Switcher + Entrance Transitions) -->
+            <Border Grid.Row="2"
+                    CornerRadius="12"
+                    svc:FluentReveal.Mode="Card"
+                    svc:FluentReveal.CornerRadius="12"
+                    Padding="14"
+                    Margin="0,0,0,12"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <StackPanel>
+                    <!-- GPU-Animated Fluent 2 Segmented Track -->
+                    <Border CornerRadius="9"
+                            Padding="3"
+                            Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <Grid x:Name="ModeTrackGrid" SizeChanged="ModeTrackGrid_SizeChanged">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- High-Contrast Elevated Sliding Pill Thumb (layout-accurate Margin animation) -->
+                            <Border x:Name="ModeSlidingThumb"
+                                    Grid.Column="0"
+                                    Grid.ColumnSpan="2"
+                                    HorizontalAlignment="Left"
+                                    CornerRadius="6.5"
+                                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                    BorderThickness="1">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="8" ShadowDepth="1" Direction="270" Opacity="0.10" Color="#000000" />
+                                </Border.Effect>
+                            </Border>
+
+                            <ui:Button x:Name="BtnTabRedial"
+                                       Grid.Column="0"
+                                       HorizontalAlignment="Stretch"
+                                       Appearance="Transparent"
+                                       BorderThickness="0"
+                                       Background="Transparent"
+                                       MouseOverBackground="Transparent"
+                                       PressedBackground="Transparent"
+                                       CornerRadius="6.5"
+                                       Height="35"
+                                       FontWeight="SemiBold"
+                                       Click="BtnTabRedial_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon x:Name="IconTabRedial"
+                                                   Symbol="ArrowCounterclockwise20"
+                                                   FontSize="15"
+                                                   Margin="0,0,7,0"
+                                                   Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                    <TextBlock x:Name="TxtTabRedial"
+                                               Text="正常重拨模式"
+                                               FontSize="13"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                </StackPanel>
+                            </ui:Button>
+
+                            <ui:Button x:Name="BtnTabGame"
+                                       Grid.Column="1"
+                                       HorizontalAlignment="Stretch"
+                                       Appearance="Transparent"
+                                       BorderThickness="0"
+                                       Background="Transparent"
+                                       MouseOverBackground="Transparent"
+                                       PressedBackground="Transparent"
+                                       CornerRadius="6.5"
+                                       Height="35"
+                                       FontWeight="Normal"
+                                       Click="BtnTabGame_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon x:Name="IconTabGame"
+                                                   Symbol="Games20"
+                                                   FontSize="15"
+                                                   Margin="0,0,7,0"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="TxtTabGame"
+                                               Text="游戏模式（双出口保底）"
+                                               FontSize="13"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </ui:Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- Tab 1: Redial Mode -->
+                    <StackPanel x:Name="PanelRedial" Margin="0,12,0,0">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="PanelRedialTransform" Y="0" />
+                        </StackPanel.RenderTransform>
+
+                        <Border CornerRadius="8"
+                                Padding="4"
+                                Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                Margin="0,0,0,12">
+                            <StackPanel>
+                                <!-- Setting Row 1: Strategy -->
+                                <Border Style="{StaticResource SettingsRowBorderStyle}" Padding="10,9">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <ui:SymbolIcon Grid.Column="0"
+                                                       Symbol="Options20"
+                                                       FontSize="17"
+                                                       Margin="0,0,12,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <TextBlock Text="运行策略"
+                                                       FontSize="13"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                            <TextBlock Text="按斗鱼探针三轮确认，或校内测速 >150 Mbps"
+                                                       FontSize="11.5"
+                                                       Margin="0,1,0,0"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+
+                                        <Border Grid.Column="2"
+                                                CornerRadius="7"
+                                                Padding="2.5"
+                                                VerticalAlignment="Center"
+                                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                BorderThickness="1">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:Button x:Name="BtnStratPlain"
+                                                           Appearance="Secondary"
+                                                           CornerRadius="5"
+                                                           Height="28"
+                                                           Padding="11,0"
+                                                           FontSize="12"
+                                                           FontWeight="SemiBold"
+                                                           Content="普通重拨"
+                                                           ToolTip="三轮斗鱼探针确认好出口"
+                                                           Click="BtnStratPlain_Click" />
+                                                <ui:Button x:Name="BtnStratHighBw"
+                                                           Appearance="Transparent"
+                                                           BorderThickness="0"
+                                                           CornerRadius="5"
+                                                           Height="28"
+                                                           Padding="11,0"
+                                                           Margin="2,0,0,0"
+                                                           FontSize="12"
+                                                           Content="高速 >150M"
+                                                           ToolTip="校内测速达到 150 Mbps 以上才算好出口"
+                                                           Click="BtnStratHighBw_Click" />
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+
+                                <Border Height="1"
+                                        Margin="38,2,10,2"
+                                        Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+                                <!-- Setting Row 2: Keep Watching -->
+                                <Border Style="{StaticResource SettingsRowBorderStyle}" Padding="10,9">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <ui:SymbolIcon Grid.Column="0"
+                                                       Symbol="Eye20"
+                                                       FontSize="17"
+                                                       Margin="0,0,12,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <TextBlock Text="拿到好出口后继续盯着"
+                                                       FontSize="13"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                            <TextBlock Text="不退出，定时复检；出口变坏自动重新拨号"
+                                                       FontSize="11.5"
+                                                       Margin="0,1,0,0"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+
+                                        <ui:ToggleSwitch x:Name="TglWatch"
+                                                         Grid.Column="2"
+                                                         IsChecked="True"
+                                                         OnContent="开"
+                                                         OffContent="关"
+                                                         VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Action Footer -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                <ui:Button x:Name="BtnStartRedial"
+                                           Appearance="Primary"
+                                           CornerRadius="8"
+                                           svc:FluentReveal.Mode="Button"
+                                           svc:FluentReveal.CornerRadius="8"
+                                           Height="36"
+                                           Padding="18,0"
+                                           FontWeight="SemiBold"
+                                           Icon="{ui:SymbolIcon Play20}"
+                                           Content="开始重拨"
+                                           Click="BtnStartRedial_Click" />
+                                <ui:Button x:Name="BtnStopRedial"
+                                           Appearance="Secondary"
+                                           CornerRadius="8"
+                                           svc:FluentReveal.Mode="Button"
+                                           svc:FluentReveal.CornerRadius="8"
+                                           Height="36"
+                                           Padding="14,0"
+                                           Margin="8,0,0,0"
+                                           IsEnabled="False"
+                                           Icon="{ui:SymbolIcon Stop20}"
+                                           Content="停止"
+                                           Click="BtnStopRedial_Click" />
+                            </StackPanel>
+
+                            <Border x:Name="RedialStatusPill"
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="9"
+                                    Padding="10,4.5"
+                                    Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                <TextBlock x:Name="TxtRedialStatus"
+                                           Text="空闲未运行"
+                                           FontSize="12"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- Tab 2: Game Mode -->
+                    <StackPanel x:Name="PanelGame" Visibility="Collapsed" Margin="0,12,0,0">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="PanelGameTransform" Y="0" />
+                        </StackPanel.RenderTransform>
+
+                        <Border CornerRadius="8"
+                                Padding="4"
+                                Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                Margin="0,0,0,12">
+                            <StackPanel>
+                                <Border Style="{StaticResource SettingsRowBorderStyle}" Padding="10,9">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <ui:SymbolIcon Grid.Column="0"
+                                                       Symbol="Rocket20"
+                                                       FontSize="17"
+                                                       Margin="0,0,12,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <TextBlock Text="开机自动开启游戏模式"
+                                                       FontSize="13"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                            <TextBlock Text="登录后延迟 20 秒后台无窗口启动（最高权限计划任务）"
+                                                       FontSize="11.5"
+                                                       Margin="0,1,0,0"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+
+                                        <ui:ToggleSwitch x:Name="TglAutoStart"
+                                                         Grid.Column="2"
+                                                         OnContent="开"
+                                                         OffContent="关"
+                                                         VerticalAlignment="Center"
+                                                         Click="TglAutoStart_Click" />
+                                    </Grid>
+                                </Border>
+
+                                <Border Height="1"
+                                        Margin="38,2,10,2"
+                                        Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+                                <Border Padding="10,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:SymbolIcon Grid.Column="0"
+                                                       Symbol="Info20"
+                                                       FontSize="16"
+                                                       Margin="0,0,12,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="拨号异常时自动切至 Wi-Fi 热点兜底，并在后台静默重拨校验；关闭或退出软件时自动恢复拨号优先。"
+                                                   FontSize="11.5"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ui:Button x:Name="BtnToggleGame"
+                                       Grid.Column="0"
+                                       Appearance="Success"
+                                       CornerRadius="8"
+                                       svc:FluentReveal.Mode="Button"
+                                       svc:FluentReveal.CornerRadius="8"
+                                       Height="36"
+                                       Padding="18,0"
+                                       FontWeight="SemiBold"
+                                       Icon="{ui:SymbolIcon Power20}"
+                                       Content="开启游戏模式"
+                                       Click="BtnToggleGame_Click" />
+
+                            <Border x:Name="GameHintPill"
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="9"
+                                    Padding="10,4.5"
+                                    Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                <TextBlock x:Name="TxtGameHint"
+                                           Text="正在检测 Wi-Fi 热点状态…"
+                                           FontSize="12"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 4. Floating Command Strip (Calm Secondary Exit with Rose Text — Focus Stays on Primary Action) -->
+            <Grid Grid.Row="3" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <ui:Button x:Name="BtnRestoreDial"
+                           Grid.Column="0"
+                           HorizontalAlignment="Stretch"
+                           Appearance="Secondary"
+                           CornerRadius="9"
+                           svc:FluentReveal.Mode="Button"
+                           svc:FluentReveal.CornerRadius="9"
+                           Height="38"
+                           Icon="{ui:SymbolIcon ArrowReset20}"
+                           Content="恢复拨号优先"
+                           ToolTip="将电话簿恢复为拨号优先 (IpPrioritizeRemote=1) 并恢复默认路由"
+                           Click="BtnRestoreDial_Click" />
+
+                <ui:Button x:Name="BtnTestBoth"
+                           Grid.Column="2"
+                           HorizontalAlignment="Stretch"
+                           Appearance="Secondary"
+                           CornerRadius="9"
+                           svc:FluentReveal.Mode="Button"
+                           svc:FluentReveal.CornerRadius="9"
+                           Height="38"
+                           Icon="{ui:SymbolIcon Pulse20}"
+                           Content="测试双出口"
+                           ToolTip="对比测试校园网拨号与 Wi-Fi 热点的连通性及 5 秒速率"
+                           Click="BtnTestBoth_Click" />
+
+                <ui:Button x:Name="BtnToggleDial"
+                           Grid.Column="4"
+                           HorizontalAlignment="Stretch"
+                           Appearance="Secondary"
+                           CornerRadius="9"
+                           svc:FluentReveal.Mode="Button"
+                           svc:FluentReveal.CornerRadius="9"
+                           Height="38"
+                           Icon="{ui:SymbolIcon PlugConnected20}"
+                           Content="连接拨号"
+                           ToolTip="手动连接或断开校园网 PPPoE 拨号"
+                           Click="BtnToggleDial_Click" />
+
+                <ui:Button x:Name="BtnExit"
+                           Grid.Column="6"
+                           Appearance="Secondary"
+                           CornerRadius="9"
+                           svc:FluentReveal.Mode="Button"
+                           svc:FluentReveal.CornerRadius="9"
+                           Height="38"
+                           Padding="16,0"
+                           FontWeight="SemiBold"
+                           Foreground="#E11D48"
+                           Icon="{ui:SymbolIcon SignOut20}"
+                           Content="退出"
+                           ToolTip="优雅停止运行中任务并确保退出前恢复拨号优先"
+                           Click="BtnExit_Click" />
+            </Grid>
+
+            <!-- 5. Live Log Console Card (Crisp Sans-Serif Chinese + Monospace Timestamp + Ghost Toolbar) -->
+            <Border Grid.Row="4"
+                    CornerRadius="12"
+                    svc:FluentReveal.Mode="Card"
+                    svc:FluentReveal.CornerRadius="12"
+                    Padding="12"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="4,0,2,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:SymbolIcon Symbol="DocumentText20"
+                                           FontSize="15"
+                                           Margin="0,0,7,0"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="运行日志"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <Border CornerRadius="8"
+                                    Padding="7,1.5"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                <TextBlock x:Name="TxtLogCount"
+                                           Text="0 条"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Border>
+
+                            <ui:Button x:Name="BtnLogFilter"
+                                       Appearance="Transparent"
+                                       BorderThickness="0"
+                                       CornerRadius="6"
+                                       Height="24"
+                                       Padding="8,0"
+                                       Margin="6,0,0,0"
+                                       FontSize="11"
+                                       Content="全部"
+                                       ToolTip="切换显示：全部日志 / 仅关键状态与错误"
+                                       Click="BtnLogFilter_Click" />
+
+                            <ui:ProgressRing x:Name="BusyRing"
+                                             Width="14"
+                                             Height="14"
+                                             Margin="10,0,6,0"
+                                             IsIndeterminate="True"
+                                             Visibility="Collapsed"
+                                             VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtBusy"
+                                       FontSize="11.5"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                       Visibility="Collapsed" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <ui:Button x:Name="BtnCopyLogs"
+                                       Appearance="Transparent"
+                                       BorderThickness="0"
+                                       CornerRadius="6"
+                                       Height="28"
+                                       Padding="8,0"
+                                       FontSize="12"
+                                       Icon="{ui:SymbolIcon Copy20}"
+                                       Content="复制"
+                                       Click="BtnCopyLogs_Click" />
+                            <ui:Button Appearance="Transparent"
+                                       BorderThickness="0"
+                                       CornerRadius="6"
+                                       Height="28"
+                                       Padding="8,0"
+                                       Margin="2,0,0,0"
+                                       FontSize="12"
+                                       Icon="{ui:SymbolIcon Delete20}"
+                                       Content="清空"
+                                       Click="BtnClearLogs_Click" />
+                            <ui:Button Appearance="Transparent"
+                                       BorderThickness="0"
+                                       CornerRadius="6"
+                                       Height="28"
+                                       Padding="8,0"
+                                       Margin="2,0,0,0"
+                                       FontSize="12"
+                                       Icon="{ui:SymbolIcon FolderOpen20}"
+                                       Content="目录"
+                                       Click="BtnOpenLogs_Click" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Border Grid.Row="1"
+                            CornerRadius="8"
+                            Background="{DynamicResource LayerFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <RichTextBox x:Name="LogBox"
+                                     IsReadOnly="True"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Padding="12,9"
+                                     VerticalScrollBarVisibility="Auto"
+                                     FontFamily="Microsoft YaHei UI"
+                                     FontSize="12"
+                                     Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+                            <FlowDocument x:Name="LogDoc" FontFamily="Microsoft YaHei UI" FontSize="12" PagePadding="0" LineHeight="21" />
+                        </RichTextBox>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Native WPF-UI Fluent Toast Snackbar Presenter -->
+        <ui:SnackbarPresenter x:Name="RootSnackbar"
+                              Grid.Row="1"
+                              Margin="18,0,18,18"
+                              VerticalAlignment="Bottom"
+                              Panel.ZIndex="99" />
+    </Grid>
+</ui:FluentWindow>
