@@ -42,6 +42,8 @@ public partial class MainWindow : FluentWindow
     private bool _pulseRunning;
     private string _dialSpeed = "—";
     private string _wifiSpeed = "—";
+    private bool _updateCheckBusy;
+    private (string NewExePath, string TargetExePath, string Version)? _pendingUpdate;
 
     private readonly List<(string Time, string Text, LogLevel Level)> _logEntries = new();
 
@@ -52,6 +54,7 @@ public partial class MainWindow : FluentWindow
         _statusService = new NativeNetworkStatusService(_host.StatusFile);
         _snackbar.SetSnackbarPresenter(RootSnackbar);
         _reveal = new FluentRevealController(this);
+        BtnCheckUpdate.ToolTip = $"检查更新（当前 v{UpdateService.CurrentVersionText}，自动走 GitHub / 国内镜像）";
 
         if (File.Exists(_host.IconPath))
         {
@@ -905,6 +908,82 @@ public partial class MainWindow : FluentWindow
         try { Process.Start("explorer.exe", _host.LogDir); } catch { }
     }
 
+    private async void BtnCheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updateCheckBusy || _reallyExiting) return;
+        _updateCheckBusy = true;
+        BtnCheckUpdate.IsEnabled = false;
+        try
+        {
+            UpdateInfo check;
+            UpdateDownloadOutcome? dl = null;
+            using (var busy = BeginActionBusy("正在检查更新…"))
+            {
+                EmitLog("正在检查更新（GitHub API / 国内镜像 latest.json）…", LogLevel.Normal);
+                check = await UpdateService.CheckLatestAsync();
+                if (!check.HasUpdate && string.IsNullOrEmpty(check.LatestVersion))
+                {
+                    string err = string.IsNullOrEmpty(check.Error) ? "无法获取最新版本信息" : check.Error;
+                    EmitLog($"检查更新失败：{err}", LogLevel.Warning);
+                    ShowToast("检查更新失败", "无法连接 GitHub 及镜像源，请检查网络后重试", ControlAppearance.Danger, SymbolRegular.ErrorCircle20, 4);
+                    return;
+                }
+                if (!check.HasUpdate)
+                {
+                    EmitLog($"当前已是最新版本 v{check.CurrentVersion}（最新 v{check.LatestVersion}，来源：{check.SourceName}）。", LogLevel.Success);
+                    ShowToast("已是最新版本", $"当前版本 v{check.CurrentVersion}", ControlAppearance.Success, SymbolRegular.CheckmarkCircle20, 2);
+                    return;
+                }
+
+                EmitLog($"发现新版本 v{check.LatestVersion}（当前 v{check.CurrentVersion}，来源：{check.SourceName}），开始自动下载…", LogLevel.Highlight);
+                TxtBusy.Text = $"正在下载更新 v{check.LatestVersion}…";
+                dl = await UpdateService.DownloadAsync(check, msg =>
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_actionBusyCount > 0) TxtBusy.Text = msg;
+                    });
+                });
+            }
+
+            if (dl == null || string.IsNullOrEmpty(dl.FilePath))
+            {
+                string err = dl?.Error ?? "未知错误";
+                EmitLog($"更新下载失败：{err}", LogLevel.Error);
+                ShowToast("更新下载失败", "所有下载源均失败，详见运行日志", ControlAppearance.Danger, SymbolRegular.ErrorCircle20, 4);
+                return;
+            }
+
+            string? targetExe = UpdateService.ResolveTargetExePath();
+            if (string.IsNullOrEmpty(targetExe))
+            {
+                EmitLog("更新下载完成，但无法确定当前 exe 路径，已取消自动替换。", LogLevel.Error);
+                ShowToast("无法自动替换", "请前往 Releases 手动下载最新版", ControlAppearance.Caution, SymbolRegular.Warning20, 4);
+                return;
+            }
+
+            EmitLog($"更新 v{check.LatestVersion} 已下载并通过校验（来源：{dl.SourceName}），准备自动替换并重启…", LogLevel.Success);
+            ShowToast("发现新版本", $"v{check.LatestVersion} 已下载，正在自动更新并重启", ControlAppearance.Info, SymbolRegular.ArrowDownload20, 3);
+            _pendingUpdate = (dl.FilePath!, targetExe, check.LatestVersion!);
+            await RunExitFlowAsync();
+            if (!_reallyExiting)
+            {
+                _pendingUpdate = null;
+                EmitLog("已取消自动更新。", LogLevel.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            EmitLog($"检查更新异常：{ex.Message}", LogLevel.Error);
+            ShowToast("检查更新异常", ex.Message, ControlAppearance.Danger, SymbolRegular.ErrorCircle20, 4);
+        }
+        finally
+        {
+            _updateCheckBusy = false;
+            if (!_reallyExiting) BtnCheckUpdate.IsEnabled = true;
+        }
+    }
+
     private async void BtnExit_Click(object sender, RoutedEventArgs e)
     {
         await RunExitFlowAsync();
@@ -925,8 +1004,11 @@ public partial class MainWindow : FluentWindow
             var active = new List<string>();
             if (mgrRunning) active.Add("游戏模式");
             if (redialRunning) active.Add("重拨模式");
-            string msg = $"确定退出吗？正在运行的 {string.Join(" 和 ", active)} 会一起停掉，并在退出前确保电话簿恢复为拨号优先。";
-            if (MessageBox.Show(this, msg, "退出确认", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            string msg = _pendingUpdate != null
+                ? $"发现新版本 v{_pendingUpdate.Value.Version}。确定更新并重启吗？正在运行的 {string.Join(" 和 ", active)} 会一起停掉，并在退出前确保电话簿恢复为拨号优先。"
+                : $"确定退出吗？正在运行的 {string.Join(" 和 ", active)} 会一起停掉，并在退出前确保电话簿恢复为拨号优先。";
+            string title = _pendingUpdate != null ? "更新并重启确认" : "退出确认";
+            if (MessageBox.Show(this, msg, title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
         }
 
@@ -963,6 +1045,22 @@ public partial class MainWindow : FluentWindow
                     $"自动恢复拨号优先失败：{summary}\n\n仍要退出吗？（点「否」留在界面手动处理）",
                     "恢复失败", MessageBoxButton.YesNo, MessageBoxImage.Warning);
                 if (forceClose != MessageBoxResult.Yes) return;
+            }
+        }
+
+        if (_pendingUpdate is { } upd)
+        {
+            try
+            {
+                UpdateService.LaunchUpdater(upd.NewExePath, upd.TargetExePath);
+                EmitLog($"已启动更新替换器：退出后将自动替换为 v{upd.Version} 并重启。", LogLevel.Highlight);
+            }
+            catch (Exception ex)
+            {
+                _pendingUpdate = null;
+                EmitLog($"启动自动更新失败：{ex.Message}", LogLevel.Error);
+                ShowToast("自动更新失败", ex.Message, ControlAppearance.Danger, SymbolRegular.ErrorCircle20, 4);
+                return;
             }
         }
 

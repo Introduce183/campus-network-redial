@@ -73,6 +73,27 @@
                                FontSize="18"
                                Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
             </ui:TitleBar.Icon>
+            <ui:TitleBar.Header>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="校园网网络管理器"
+                               VerticalAlignment="Center"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <ui:Button x:Name="BtnCheckUpdate"
+                               Appearance="Transparent"
+                               BorderThickness="0"
+                               Height="26"
+                               Padding="8,0"
+                               Margin="10,0,0,0"
+                               CornerRadius="6"
+                               FontSize="11.5"
+                               ToolTip="检查更新（自动走 GitHub / 国内镜像）"
+                               Icon="{ui:SymbolIcon ArrowDownload20}"
+                               Content="检查更新"
+                               Click="BtnCheckUpdate_Click" />
+                </StackPanel>
+            </ui:TitleBar.Header>
             <ui:TitleBar.TrailingContent>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
                     <ui:Button x:Name="BtnBackdrop"

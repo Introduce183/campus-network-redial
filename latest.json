@@ -1,0 +1,9 @@
+{
+  "version": "2.0.2",
+  "tag": "v2.0.2",
+  "asset": "CampusNetwork.exe",
+  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.0.2/CampusNetwork.exe",
+  "size": 8238460,
+  "sha256": "d967f815660f83155e490292a4734cf9e2ca9b0b13ecd5b696253b7fadfa2dcb",
+  "notes": "新增标题右侧「检查更新」：自动检测 GitHub 最新版并下载校验替换重启（支持国内镜像回退）"
+}
