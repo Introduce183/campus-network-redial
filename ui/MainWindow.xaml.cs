@@ -54,6 +54,15 @@ public partial class MainWindow : FluentWindow
         _statusService = new NativeNetworkStatusService(_host.StatusFile);
         _snackbar.SetSnackbarPresenter(RootSnackbar);
         _reveal = new FluentRevealController(this);
+        var savedUi = UiSettingsService.Load();
+        _isDark = savedUi.IsDark;
+        _backdropIndex = savedUi.BackdropIndex;
+        WindowBackdropType = _backdropIndex switch
+        {
+            1 => WindowBackdropType.Mica,
+            2 => WindowBackdropType.Tabbed,
+            _ => WindowBackdropType.Acrylic
+        };
         BtnCheckUpdate.ToolTip = $"检查更新（当前 v{UpdateService.CurrentVersionText}，自动走 GitHub / 国内镜像）";
 
         if (File.Exists(_host.IconPath))
@@ -168,10 +177,16 @@ public partial class MainWindow : FluentWindow
         _reveal.SetDarkMode(_isDark);
     }
 
+    private void SaveAppearanceSettings()
+    {
+        UiSettingsService.Save(new UiSettings(_isDark, _backdropIndex));
+    }
+
     private void BtnTheme_Click(object sender, RoutedEventArgs e)
     {
         _isDark = !_isDark;
         ApplyCurrentAppearance();
+        SaveAppearanceSettings();
         RebuildLogDocument();
         UpdateUiFromState();
     }
@@ -180,6 +195,7 @@ public partial class MainWindow : FluentWindow
     {
         _backdropIndex = (_backdropIndex + 1) % 3;
         ApplyCurrentAppearance();
+        SaveAppearanceSettings();
         string label = _backdropIndex switch
         {
             1 => "云母（Mica）",

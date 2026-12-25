@@ -1,9 +1,9 @@
 {
-  "version": "2.0.3",
-  "tag": "v2.0.3",
+  "version": "2.0.4",
+  "tag": "v2.0.4",
   "asset": "CampusNetwork.exe",
-  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.0.3/CampusNetwork.exe",
-  "size": 8242556,
-  "sha256": "c742080b24b8d36bf2b9c1660ea1b75184e504159069b89b0e4da69c30f2d466",
-  "notes": "修复切换到游戏模式后左下角残留正常模式「开始重拨」流光边框"
+  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.0.4/CampusNetwork.exe",
+  "size": 8246652,
+  "sha256": "503d41dd36fc0031db28dd60d2ac0a00c3908f69ab8fd39bfbd9679f80de225a",
+  "notes": "修复退出后不保存窗口材质与浅/暗主题设置（持久化至 %LOCALAPPDATA%\\CampusNetworkRedial\\ui-settings.json，启动自动恢复）"
 }
