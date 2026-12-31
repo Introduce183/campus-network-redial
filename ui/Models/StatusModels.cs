@@ -11,6 +11,8 @@ public sealed class NetworkStatusSnapshot
     public string ParkSwitch { get; set; } = string.Empty;
     public bool WifiAlive { get; set; }
     public string WifiName { get; set; } = string.Empty;
+    public string WifiSsid { get; set; } = string.Empty;
+    public bool IsCampusWifi { get; set; }
     public string WifiStatus { get; set; } = string.Empty;
     public string WifiIp { get; set; } = string.Empty;
     public string WifiGateway { get; set; } = string.Empty;

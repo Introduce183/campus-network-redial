@@ -104,6 +104,11 @@ public sealed class NativeNetworkStatusService
                 LastProbeTotal = GetInt(root, "lastProbeTotal"),
                 LastCheckedAt = GetStr(root, "updatedAt", DateTime.Now.ToString("HH:mm:ss"))
             };
+            if (snap.WifiAlive || string.Equals(snap.WifiStatus, "Up", StringComparison.OrdinalIgnoreCase))
+            {
+                snap.WifiSsid = Win32Native.QueryConnectedWifiSsid();
+                snap.IsCampusWifi = IsCampusWifiSsid(snap.WifiSsid);
+            }
             return snap;
         }
         catch
@@ -163,6 +168,10 @@ public sealed class NativeNetworkStatusService
             snap.WifiStatus = wifi.OperationalStatus == OperationalStatus.Up ? "Up" : wifi.OperationalStatus.ToString();
             if (wifi.OperationalStatus == OperationalStatus.Up)
             {
+                Guid? wifiGuid = Guid.TryParse(wifi.Id, out var parsedGuid) ? parsedGuid : null;
+                snap.WifiSsid = Win32Native.QueryConnectedWifiSsid(wifiGuid);
+                snap.IsCampusWifi = IsCampusWifiSsid(snap.WifiSsid);
+
                 var ipProps = wifi.GetIPProperties();
                 var v4 = ipProps.UnicastAddresses.FirstOrDefault(a =>
                     a.Address.AddressFamily == AddressFamily.InterNetwork &&
@@ -211,6 +220,34 @@ public sealed class NativeNetworkStatusService
         }
 
         return snap;
+    }
+
+    private static readonly string[] CampusWifiSsidTokens =
+    [
+        "stu-xdwlan",
+        "tea-xdwlan",
+        "xd-wlan",
+        "xdwlan",
+        "stu-xd",
+        "tea-xd",
+        "xidian",
+        "xdu-wlan",
+        "xduwlan",
+        "eduroam",
+        "campus",
+        "校园网"
+    ];
+
+    public static bool IsCampusWifiSsid(string? ssid)
+    {
+        if (string.IsNullOrWhiteSpace(ssid)) return false;
+        string trimmed = ssid.Trim();
+        foreach (string token in CampusWifiSsidTokens)
+        {
+            if (trimmed.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+        }
+        return false;
     }
 
     private static IPv4InterfaceProperties? SafeGetIpv4Props(IPInterfaceProperties props)

@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace CampusNetwork.Services;
 
-public sealed record UiSettings(bool IsDark = false, int BackdropIndex = 0);
+public sealed record UiSettings(bool IsDark = false, int BackdropIndex = 0, int SniScope = 0);
 
 public static class UiSettingsService
 {
@@ -65,6 +65,7 @@ public static class UiSettingsService
     private static UiSettings Normalize(UiSettings settings)
     {
         int backdrop = settings.BackdropIndex is >= 0 and <= 2 ? settings.BackdropIndex : 0;
-        return new UiSettings(settings.IsDark, backdrop);
+        int sniScope = settings.SniScope is >= 0 and <= 1 ? settings.SniScope : 0;
+        return new UiSettings(settings.IsDark, backdrop, sniScope);
     }
 }

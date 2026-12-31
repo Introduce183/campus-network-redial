@@ -617,15 +617,29 @@ public sealed class ScriptHostService : IDisposable
 
     public async Task<string> ProbeCarrierEvidenceAsync(NetworkStatusSnapshot snap, CancellationToken ct = default)
     {
-        var r = await RunProcessAsync(_curlExe,
-            ["-s", "-4", "--noproxy", "*", "--max-time", "4", "-o", "NUL", "--write-out", "%{http_code}|%{local_ip}", "https://abvolcapi.douyucdn.cn/"],
-            10, ct).ConfigureAwait(false);
-        string[] parts = r.Output.Trim().Split('|');
-        string localIp = parts.Length >= 2 ? parts[1].Trim() : string.Empty;
+        string localIp = await QueryCurlLocalIpAsync("https://abvolcapi.douyucdn.cn/", 4, ct).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(localIp))
+            localIp = await QueryCurlLocalIpAsync("https://www.baidu.com/", 3, ct).ConfigureAwait(false);
+
         if (string.IsNullOrEmpty(localIp)) return "行为探测未拿到源地址（可能超时）";
         if (!string.IsNullOrEmpty(snap.DialIp) && localIp == snap.DialIp) return $"实际源地址 {localIp}（校园网拨号 ✓）";
-        if (!string.IsNullOrEmpty(snap.WifiIp) && localIp == snap.WifiIp) return $"实际源地址 {localIp}（Wi-Fi 热点 ✓）";
+        if (!string.IsNullOrEmpty(snap.WifiIp) && localIp == snap.WifiIp)
+        {
+            string wifiLabel = snap.IsCampusWifi
+                ? (string.IsNullOrEmpty(snap.WifiSsid) ? "校园网 Wi-Fi" : $"校园网 Wi-Fi · {snap.WifiSsid}")
+                : (string.IsNullOrEmpty(snap.WifiSsid) ? "Wi-Fi 热点" : $"Wi-Fi 热点 · {snap.WifiSsid}");
+            return $"实际源地址 {localIp}（{wifiLabel} ✓）";
+        }
         return $"实际源地址 {localIp}（其它接口）";
+    }
+
+    private async Task<string> QueryCurlLocalIpAsync(string url, int maxTimeSec, CancellationToken ct)
+    {
+        var r = await RunProcessAsync(_curlExe,
+            ["-s", "-4", "--noproxy", "*", "--max-time", maxTimeSec.ToString(), "-o", "NUL", "--write-out", "%{http_code}|%{local_ip}", url],
+            maxTimeSec + 4, ct).ConfigureAwait(false);
+        string[] parts = r.Output.Trim().Split('|');
+        return parts.Length >= 2 ? parts[1].Trim() : string.Empty;
     }
 
     public async Task<(bool Ok, string Summary)> RestoreDialPriorityAsync(CancellationToken ct = default)

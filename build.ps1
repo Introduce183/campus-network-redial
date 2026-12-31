@@ -134,10 +134,13 @@ try {
             foreach ($a in $assets) {
                 if (-not $dllText.Contains('scripts.' + $a)) { $missingRes += ('scripts.' + $a) }
             }
+            foreach ($wd in @('WinDivert.dll', 'WinDivert64.sys')) {
+                if (-not $dllText.Contains('windivert.' + $wd)) { $missingRes += ('windivert.' + $wd) }
+            }
             if ($missingRes.Count) {
                 throw ('内嵌资源缺失：{0}' -f ($missingRes -join ', '))
             }
-            Write-Output ('  内嵌资源 {0}/{1} ✓' -f $assets.Count, $assets.Count)
+            Write-Output ('  内嵌资源 {0}/{1} + WinDivert 2/2 ✓' -f $assets.Count, $assets.Count)
         }
     }
     else {

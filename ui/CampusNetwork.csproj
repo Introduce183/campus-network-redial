@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>CampusNetwork</AssemblyName>
     <RootNamespace>CampusNetwork</RootNamespace>
-    <Version>2.0.4</Version>
+    <Version>2.1.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationManifest>..\app.manifest</ApplicationManifest>
     <ApplicationIcon>..\app.ico</ApplicationIcon>
@@ -31,6 +31,8 @@
     <EmbeddedResource Include="..\Set-AutoStart.ps1" LogicalName="scripts.Set-AutoStart.ps1" />
     <EmbeddedResource Include="..\Redial-UntilCampusReady.ps1" LogicalName="scripts.Redial-UntilCampusReady.ps1" />
     <EmbeddedResource Include="..\app.ico" LogicalName="scripts.app.ico" />
+    <EmbeddedResource Include="Native\WinDivert\WinDivert.dll" LogicalName="windivert.WinDivert.dll" />
+    <EmbeddedResource Include="Native\WinDivert\WinDivert64.sys" LogicalName="windivert.WinDivert64.sys" />
   </ItemGroup>
 
 </Project>

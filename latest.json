@@ -1,9 +1,9 @@
 {
-  "version": "2.0.4",
-  "tag": "v2.0.4",
+  "version": "2.1.0",
+  "tag": "v2.1.0",
   "asset": "CampusNetwork.exe",
-  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.0.4/CampusNetwork.exe",
-  "size": 8246652,
-  "sha256": "503d41dd36fc0031db28dd60d2ac0a00c3908f69ab8fd39bfbd9679f80de225a",
-  "notes": "修复退出后不保存窗口材质与浅/暗主题设置（持久化至 %LOCALAPPDATA%\\CampusNetworkRedial\\ui-settings.json，启动自动恢复）"
+  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.1.0/CampusNetwork.exe",
+  "size": 8455548,
+  "sha256": "cb9d1fcc97fa2d787aaf9dc572fffd58b6b9797b6aabf3c77de589ceac3f6db2",
+  "notes": "1. 新增「WiFi 模式 (beta)」：支持原生 IPv6 自动检测与一键启用 + 内嵌 WinDivert 2.2.2 零降速 SNI 分片备用\n2. 新增每次启动自动检测更新，发现新版本弹窗提示一键更新\n3. 出口检测原生识别 Wi-Fi SSID，自动区分「校园网 Wi-Fi」与「Wi-Fi 热点」\n4. 全新分层窗体三态材质「磨砂 / 半透明 / 不透明云母」与全界面高对比文字"
 }

@@ -1,21 +1,24 @@
-<ui:FluentWindow x:Class="CampusNetwork.MainWindow"
-                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-                 xmlns:svc="clr-namespace:CampusNetwork.Services"
-                 Title="校园网网络管理器"
-                 Width="720"
-                 Height="850"
-                 MinWidth="650"
-                 MinHeight="750"
-                 WindowStartupLocation="CenterScreen"
-                 ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="Acrylic"
-                 WindowCornerPreference="Round"
-                 FontFamily="Microsoft YaHei UI, Segoe UI"
-                 Closing="Window_Closing">
+<Window x:Class="CampusNetwork.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:svc="clr-namespace:CampusNetwork.Services"
+        Title="校园网网络管理器"
+        Width="720"
+        Height="850"
+        MinWidth="650"
+        MinHeight="750"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Style="{x:Null}"
+        Background="Transparent"
+        ResizeMode="CanResize"
+        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+        FontFamily="Microsoft YaHei UI, Segoe UI"
+        Closing="Window_Closing">
 
-    <ui:FluentWindow.Resources>
+    <Window.Resources>
         <!-- Hover-aware Win11 Settings Row style -->
         <Style x:Key="SettingsRowBorderStyle" TargetType="Border">
             <Setter Property="Background" Value="Transparent" />
@@ -51,30 +54,74 @@
                 </DoubleAnimation.EasingFunction>
             </DoubleAnimation>
         </Storyboard>
-    </ui:FluentWindow.Resources>
+    </Window.Resources>
 
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+    <!-- Layered Crystal Glass Outer Shell (matches Win11 DWMWCP_ROUND 8px corners) -->
+    <Border x:Name="GlassShell"
+            CornerRadius="8"
+            BorderThickness="1.1"
+            SnapsToDevicePixels="True"
+            Background="#18FFFFFF"
+            BorderBrush="#B0FFFFFF">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-        <!-- Native Windows 11 Fluent TitleBar (Borderless ghost controls) -->
-        <ui:TitleBar x:Name="AppTitleBar"
-                     Grid.Row="0"
-                     Height="44"
-                     Title="校园网网络管理器"
-                     ShowMaximize="False"
-                     ShowMinimize="True"
-                     ShowClose="True">
-            <ui:TitleBar.Icon>
-                <ui:SymbolIcon Symbol="ShieldCheckmark20"
-                               Filled="True"
-                               FontSize="18"
-                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-            </ui:TitleBar.Icon>
-            <ui:TitleBar.Header>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <!-- Specular glass diagonal reflection sheen (gives physical crystal glass gloss) -->
+            <Border x:Name="GlassSpecularSheen"
+                    Grid.RowSpan="2"
+                    CornerRadius="7"
+                    IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.85,0.65">
+                        <GradientStop Color="#38FFFFFF" Offset="0.00" />
+                        <GradientStop Color="#12FFFFFF" Offset="0.24" />
+                        <GradientStop Color="#00FFFFFF" Offset="0.52" />
+                        <GradientStop Color="#10DCEEFF" Offset="1.00" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- Crisp specular top-edge bevel highlight -->
+            <Border x:Name="GlassTopEdgeGlint"
+                    Grid.RowSpan="2"
+                    Height="1"
+                    VerticalAlignment="Top"
+                    Margin="12,0,12,0"
+                    IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                        <GradientStop Color="#10FFFFFF" Offset="0.0" />
+                        <GradientStop Color="#D8FFFFFF" Offset="0.22" />
+                        <GradientStop Color="#66FFFFFF" Offset="0.65" />
+                        <GradientStop Color="#10FFFFFF" Offset="1.0" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- Custom Glass TitleBar (smooth DragMove + Win11 caption controls) -->
+            <Grid x:Name="AppTitleBar"
+                  Grid.Row="0"
+                  Height="44"
+                  Background="Transparent"
+                  MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="16,0,0,0">
+                    <ui:SymbolIcon Symbol="ShieldCheckmark20"
+                                   Filled="True"
+                                   FontSize="18"
+                                   Margin="0,0,9,0"
+                                   Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
                     <TextBlock Text="校园网网络管理器"
                                VerticalAlignment="Center"
                                FontSize="12.5"
@@ -93,9 +140,11 @@
                                Content="检查更新"
                                Click="BtnCheckUpdate_Click" />
                 </StackPanel>
-            </ui:TitleBar.Header>
-            <ui:TitleBar.TrailingContent>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="0,0,6,0">
                     <ui:Button x:Name="BtnBackdrop"
                                Appearance="Transparent"
                                BorderThickness="0"
@@ -104,7 +153,7 @@
                                Margin="0,0,2,0"
                                CornerRadius="6"
                                FontSize="11.5"
-                               ToolTip="切换窗口材质：透明磨砂 (Acrylic) / 云母 (Mica) / 深云母 (Tabbed)"
+                               ToolTip="切换窗口材质：磨砂 / 半透明 / 云母"
                                Icon="{ui:SymbolIcon Sparkle20}"
                                Content="磨砂"
                                Click="BtnBackdrop_Click" />
@@ -113,15 +162,38 @@
                                BorderThickness="0"
                                Height="28"
                                Padding="9,0"
+                               Margin="0,0,6,0"
                                CornerRadius="6"
                                FontSize="11.5"
                                ToolTip="切换浅色 / 暗夜主题"
-                               Icon="{ui:SymbolIcon WeatherMoon20}"
-                               Content="暗夜"
+                               Icon="{ui:SymbolIcon WeatherSunny20}"
+                               Content="浅色"
                                Click="BtnTheme_Click" />
+                    <ui:Button x:Name="BtnWinMin"
+                               Appearance="Transparent"
+                               BorderThickness="0"
+                               Width="38"
+                               Height="30"
+                               Padding="0"
+                               CornerRadius="6"
+                               ToolTip="最小化"
+                               Icon="{ui:SymbolIcon Subtract20}"
+                               Click="BtnWinMin_Click" />
+                    <ui:Button x:Name="BtnWinClose"
+                               Appearance="Transparent"
+                               BorderThickness="0"
+                               Width="38"
+                               Height="30"
+                               Padding="0"
+                               Margin="2,0,0,0"
+                               CornerRadius="6"
+                               MouseOverBackground="#DCE81123"
+                               PressedBackground="#C41020"
+                               ToolTip="关闭"
+                               Icon="{ui:SymbolIcon Dismiss20}"
+                               Click="BtnWinClose_Click" />
                 </StackPanel>
-            </ui:TitleBar.TrailingContent>
-        </ui:TitleBar>
+            </Grid>
 
         <!-- Main Workspace -->
         <Grid Grid.Row="1" Margin="18,4,18,18">
@@ -398,7 +470,7 @@
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
                                     <TextBlock x:Name="TxtWifiName"
-                                               Text="Wi-Fi 保底热点"
+                                               Text="Wi-Fi 网络"
                                                FontSize="12"
                                                FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis"
@@ -484,12 +556,13 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
 
                             <!-- High-Contrast Elevated Sliding Pill Thumb (layout-accurate Margin animation) -->
                             <Border x:Name="ModeSlidingThumb"
                                     Grid.Column="0"
-                                    Grid.ColumnSpan="2"
+                                    Grid.ColumnSpan="3"
                                     HorizontalAlignment="Left"
                                     CornerRadius="6.5"
                                     Background="{DynamicResource ControlFillColorDefaultBrush}"
@@ -516,11 +589,11 @@
                                     <ui:SymbolIcon x:Name="IconTabRedial"
                                                    Symbol="ArrowCounterclockwise20"
                                                    FontSize="15"
-                                                   Margin="0,0,7,0"
+                                                   Margin="0,0,6,0"
                                                    Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
                                     <TextBlock x:Name="TxtTabRedial"
                                                Text="正常重拨模式"
-                                               FontSize="13"
+                                               FontSize="12.5"
                                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                                 </StackPanel>
                             </ui:Button>
@@ -541,11 +614,36 @@
                                     <ui:SymbolIcon x:Name="IconTabGame"
                                                    Symbol="Games20"
                                                    FontSize="15"
-                                                   Margin="0,0,7,0"
+                                                   Margin="0,0,6,0"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     <TextBlock x:Name="TxtTabGame"
-                                               Text="游戏模式（双出口保底）"
-                                               FontSize="13"
+                                               Text="游戏保底模式"
+                                               FontSize="12.5"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </ui:Button>
+
+                            <ui:Button x:Name="BtnTabSni"
+                                       Grid.Column="2"
+                                       HorizontalAlignment="Stretch"
+                                       Appearance="Transparent"
+                                       BorderThickness="0"
+                                       Background="Transparent"
+                                       MouseOverBackground="Transparent"
+                                       PressedBackground="Transparent"
+                                       CornerRadius="6.5"
+                                       Height="35"
+                                       FontWeight="Normal"
+                                       Click="BtnTabSni_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon x:Name="IconTabSni"
+                                                   Symbol="Wifi120"
+                                                   FontSize="15"
+                                                   Margin="0,0,6,0"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="TxtTabSni"
+                                               Text="WiFi 模式 (beta)"
+                                               FontSize="12.5"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
                             </ui:Button>
@@ -817,7 +915,219 @@
                                     Padding="10,4.5"
                                     Background="{DynamicResource ControlFillColorSecondaryBrush}">
                                 <TextBlock x:Name="TxtGameHint"
-                                           Text="正在检测 Wi-Fi 热点状态…"
+                                           Text="正在检测 Wi-Fi 状态…"
+                                           FontSize="12"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- Tab 3: WiFi Mode (PC Standalone: IPv6-First Detection/Enablement + Optional Zero-Loss SNI Split) -->
+                    <StackPanel x:Name="PanelSni" Visibility="Collapsed" Margin="0,12,0,0">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="PanelSniTransform" Y="0" />
+                        </StackPanel.RenderTransform>
+
+                        <Border CornerRadius="8"
+                                Padding="4"
+                                Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                Margin="0,0,0,12">
+                            <StackPanel>
+                                <!-- Short intro -->
+                                <Border Padding="10,7,10,6">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:SymbolIcon Grid.Column="0"
+                                                       Symbol="Info20"
+                                                       FontSize="15"
+                                                       Margin="0,0,10,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="无有线连接、直连校园 Wi-Fi 时使用：优先检测并启用原生 IPv6（免分片直通 Steam/直播）；若无可用 IPv6 或仍受限，再手动开启下方零降速 SNI 分片。"
+                                                   FontSize="11.5"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </Grid>
+                                </Border>
+
+                                <Border Height="1"
+                                        Margin="36,1,10,1"
+                                        Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+                                <!-- Row 1: IPv6 Detection & One-Click Enable -->
+                                <Border Style="{StaticResource SettingsRowBorderStyle}" Padding="10,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <ui:SymbolIcon Grid.Column="0"
+                                                       Symbol="Globe20"
+                                                       FontSize="17"
+                                                       Margin="0,0,12,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="原生 IPv6 通道"
+                                                           FontSize="13"
+                                                           FontWeight="SemiBold"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                                <Border x:Name="WifiIpv6BadgeBorder"
+                                                        CornerRadius="7"
+                                                        Padding="7,1.5"
+                                                        Margin="8,0,0,0"
+                                                        VerticalAlignment="Center"
+                                                        Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                                    <TextBlock x:Name="TxtWifiIpv6Badge"
+                                                               Text="检测中"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock x:Name="TxtWifiIpv6Detail"
+                                                       Text="正在检查无线网卡 IPv6 状态…"
+                                                       FontSize="11.5"
+                                                       Margin="0,2,0,0"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+
+                                        <ui:Button x:Name="BtnWifiIpv6"
+                                                   Grid.Column="2"
+                                                   Appearance="Secondary"
+                                                   CornerRadius="6"
+                                                   Height="30"
+                                                   Padding="11,0"
+                                                   FontSize="12"
+                                                   VerticalAlignment="Center"
+                                                   Icon="{ui:SymbolIcon ArrowSync20}"
+                                                   Content="检测 / 启用 IPv6"
+                                                   ToolTip="检测无线网卡 IPv6 连通性；未开启时自动尝试启用并续约 IPv6（不动有线以太网）"
+                                                   Click="BtnWifiIpv6_Click" />
+                                    </Grid>
+                                </Border>
+
+                                <Border Height="1"
+                                        Margin="36,1,10,1"
+                                        Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+                                <!-- Row 2: Optional SNI Split Scope -->
+                                <Border Style="{StaticResource SettingsRowBorderStyle}" Padding="10,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <ui:SymbolIcon Grid.Column="0"
+                                                       Symbol="Flash20"
+                                                       FontSize="17"
+                                                       Margin="0,0,12,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                                            <TextBlock Text="SNI 分片备用（无 IPv6 时可选）"
+                                                       FontSize="13"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                            <TextBlock Text="仅切出站首包，下载流与游戏 UDP 内核直通零降速"
+                                                       FontSize="11.5"
+                                                       Margin="0,1,0,0"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+
+                                        <Border Grid.Column="2"
+                                                CornerRadius="7"
+                                                Padding="2.5"
+                                                VerticalAlignment="Center"
+                                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                BorderThickness="1">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:Button x:Name="BtnSniSteam"
+                                                           Appearance="Secondary"
+                                                           CornerRadius="5"
+                                                           Height="28"
+                                                           Padding="10,0"
+                                                           FontSize="12"
+                                                           FontWeight="SemiBold"
+                                                           Content="Steam + 直播"
+                                                           ToolTip="推荐：仅对 Steam 下载节点与斗鱼/虎牙/抖音等域名做 SNI 分片，不误伤代理/QQ"
+                                                           Click="BtnSniSteam_Click" />
+                                                <ui:Button x:Name="BtnSniGlobal"
+                                                           Appearance="Transparent"
+                                                           BorderThickness="0"
+                                                           CornerRadius="5"
+                                                           Height="28"
+                                                           Padding="10,0"
+                                                           Margin="2,0,0,0"
+                                                           FontSize="12"
+                                                           Content="全域名"
+                                                           ToolTip="对全部 HTTPS/HTTP 域名分片（自动排除 QQ、内网与本地地址）"
+                                                           Click="BtnSniGlobal_Click" />
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                <ui:Button x:Name="BtnToggleSni"
+                                           Appearance="Primary"
+                                           CornerRadius="8"
+                                           svc:FluentReveal.Mode="Button"
+                                           svc:FluentReveal.CornerRadius="8"
+                                           Height="36"
+                                           Padding="18,0"
+                                           FontWeight="SemiBold"
+                                           Icon="{ui:SymbolIcon Flash20}"
+                                           Content="开启 SNI 分片"
+                                           Click="BtnToggleSni_Click" />
+                                <ui:Button x:Name="BtnTestSni"
+                                           Appearance="Secondary"
+                                           CornerRadius="8"
+                                           svc:FluentReveal.Mode="Button"
+                                           svc:FluentReveal.CornerRadius="8"
+                                           Height="36"
+                                           Padding="14,0"
+                                           Margin="8,0,0,0"
+                                           Icon="{ui:SymbolIcon Pulse20}"
+                                           Content="验证 Steam 与测速"
+                                           ToolTip="实测当前出口的 Steam 下载节点连通性与 3 秒下载速度，验证零降速"
+                                           Click="BtnTestSni_Click" />
+                            </StackPanel>
+
+                            <Border x:Name="SniStatusPill"
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="9"
+                                    Padding="10,4.5"
+                                    Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                <TextBlock x:Name="TxtSniStatus"
+                                           Text="SNI 未开启"
                                            FontSize="12"
                                            FontWeight="Medium"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -862,7 +1172,7 @@
                            Height="38"
                            Icon="{ui:SymbolIcon Pulse20}"
                            Content="测试双出口"
-                           ToolTip="对比测试校园网拨号与 Wi-Fi 热点的连通性及 5 秒速率"
+                           ToolTip="对比测试校园网拨号与 Wi-Fi 的连通性及 5 秒速率"
                            Click="BtnTestBoth_Click" />
 
                 <ui:Button x:Name="BtnToggleDial"
@@ -1024,5 +1334,16 @@
                               Margin="18,0,18,18"
                               VerticalAlignment="Bottom"
                               Panel.ZIndex="99" />
-    </Grid>
-</ui:FluentWindow>
+
+            <!-- Subtle invisible 5px resize handles for layered frameless window -->
+            <Border Grid.RowSpan="2" Width="5" HorizontalAlignment="Left" Background="Transparent" Cursor="SizeWE" Tag="1" PreviewMouseLeftButtonDown="ResizeBorder_PreviewMouseLeftButtonDown" Panel.ZIndex="100" />
+            <Border Grid.RowSpan="2" Width="5" HorizontalAlignment="Right" Background="Transparent" Cursor="SizeWE" Tag="2" PreviewMouseLeftButtonDown="ResizeBorder_PreviewMouseLeftButtonDown" Panel.ZIndex="100" />
+            <Border Grid.RowSpan="2" Height="5" VerticalAlignment="Top" Background="Transparent" Cursor="SizeNS" Tag="3" PreviewMouseLeftButtonDown="ResizeBorder_PreviewMouseLeftButtonDown" Panel.ZIndex="100" />
+            <Border Grid.RowSpan="2" Height="5" VerticalAlignment="Bottom" Background="Transparent" Cursor="SizeNS" Tag="6" PreviewMouseLeftButtonDown="ResizeBorder_PreviewMouseLeftButtonDown" Panel.ZIndex="100" />
+            <Border Grid.RowSpan="2" Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Top" Background="Transparent" Cursor="SizeNWSE" Tag="4" PreviewMouseLeftButtonDown="ResizeBorder_PreviewMouseLeftButtonDown" Panel.ZIndex="101" />
+            <Border Grid.RowSpan="2" Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Top" Background="Transparent" Cursor="SizeNESW" Tag="5" PreviewMouseLeftButtonDown="ResizeBorder_PreviewMouseLeftButtonDown" Panel.ZIndex="101" />
+            <Border Grid.RowSpan="2" Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="Transparent" Cursor="SizeNESW" Tag="7" PreviewMouseLeftButtonDown="ResizeBorder_PreviewMouseLeftButtonDown" Panel.ZIndex="101" />
+            <Border Grid.RowSpan="2" Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="Transparent" Cursor="SizeNWSE" Tag="8" PreviewMouseLeftButtonDown="ResizeBorder_PreviewMouseLeftButtonDown" Panel.ZIndex="101" />
+        </Grid>
+    </Border>
+</Window>
