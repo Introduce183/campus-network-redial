@@ -21,6 +21,8 @@ public sealed record UpdateInfo(
 
 public sealed record UpdateDownloadOutcome(string? FilePath, string SourceName, string Error = "");
 
+public sealed record UpdateDownloadProgress(string SourceName, string Stage, long BytesRead, long TotalBytes, double Percent);
+
 /// <summary>
 /// Checks GitHub Releases latest version and auto-downloads the single-file CampusNetwork.exe.
 /// Falls back to repository latest.json and domestic GitHub mirrors (gh-proxy.com / ghproxy.io / ghproxy.net)
@@ -153,7 +155,8 @@ public static class UpdateService
     public static async Task<UpdateDownloadOutcome> DownloadAsync(
         UpdateInfo info,
         Action<string>? onProgress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action<UpdateDownloadProgress>? onDetailedProgress = null)
     {
         if (!info.HasUpdate || string.IsNullOrWhiteSpace(info.AssetUrl))
         {
@@ -179,6 +182,7 @@ public static class UpdateService
                 }
 
                 onProgress?.Invoke($"正在下载 v{info.LatestVersion}（{name}）…");
+                onDetailedProgress?.Invoke(new UpdateDownloadProgress(name, "connecting", 0, info.ExpectedSize, 0));
                 using var http = CreateClient(totalTimeout, connectTimeout);
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
@@ -186,8 +190,11 @@ public static class UpdateService
                 using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
                 resp.EnsureSuccessStatusCode();
 
+                long contentTotal = resp.Content.Headers.ContentLength ?? info.ExpectedSize;
                 long totalRead = 0;
                 int lastPct = -1;
+                long lastDetailTick = 0;
+                onDetailedProgress?.Invoke(new UpdateDownloadProgress(name, "downloading", 0, contentTotal, 0));
                 await using (var netStream = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false))
                 await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
                 {
@@ -197,19 +204,36 @@ public static class UpdateService
                     {
                         await fs.WriteAsync(buffer.AsMemory(0, read), cts.Token).ConfigureAwait(false);
                         totalRead += read;
-                        if (info.ExpectedSize > 0)
+                        if (contentTotal > 0)
                         {
-                            int pct = (int)Math.Clamp(totalRead * 100 / info.ExpectedSize, 0, 100);
+                            double pctExact = Math.Clamp(totalRead * 100.0 / contentTotal, 0.0, 100.0);
+                            int pct = (int)pctExact;
                             if (pct >= lastPct + 10 && pct < 100)
                             {
                                 lastPct = pct;
                                 onProgress?.Invoke($"正在下载 v{info.LatestVersion}（{name}）{pct}%…");
+                            }
+                            long now = Environment.TickCount64;
+                            if (onDetailedProgress != null && (now - lastDetailTick >= 80 || totalRead >= contentTotal))
+                            {
+                                lastDetailTick = now;
+                                onDetailedProgress(new UpdateDownloadProgress(name, "downloading", totalRead, contentTotal, pctExact));
+                            }
+                        }
+                        else if (onDetailedProgress != null)
+                        {
+                            long now = Environment.TickCount64;
+                            if (now - lastDetailTick >= 120)
+                            {
+                                lastDetailTick = now;
+                                onDetailedProgress(new UpdateDownloadProgress(name, "downloading", totalRead, 0, 0));
                             }
                         }
                     }
                     await fs.FlushAsync(cts.Token).ConfigureAwait(false);
                 }
 
+                onDetailedProgress?.Invoke(new UpdateDownloadProgress(name, "verifying", totalRead, contentTotal, 100));
                 string? verifyError = await ValidateDownloadedExeAsync(tempPath, totalRead, info.ExpectedSize, info.Sha256Hex, ct).ConfigureAwait(false);
                 if (verifyError != null)
                 {

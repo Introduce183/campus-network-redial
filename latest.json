@@ -1,9 +1,9 @@
 {
-  "version": "2.1.1",
-  "tag": "v2.1.1",
+  "version": "2.1.2",
+  "tag": "v2.1.2",
   "asset": "CampusNetwork.exe",
-  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.1.1/CampusNetwork.exe",
-  "size": 8459644,
-  "sha256": "9ff6898206629682fe9787991a8499a6da860a91d49ffa05813e2df82213cb4c",
-  "notes": "1. 修复 WinDivert 原生错误码（SetLastError=true）与接收异常防空转保护\n2. 补齐全域名模式 Chrome/Edge 后量子 TLS（X25519MLKEM768）跨包分片支持\n3. 新增开启 SNI 分片时的关窗 / 退出确认提醒\n4. 修复未连 Wi-Fi 时误选中虚拟网卡「本地连接* 1」的问题"
+  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.1.2/CampusNetwork.exe",
+  "size": 8480124,
+  "sha256": "77b5dbb42699e7e9493fe520936ce12299adfa2120a1350169cbde4fd2690009",
+  "notes": "1. 全新 Fluent 2 独立更新弹窗（跟随磨砂/半透明/云母与浅/暗主题、排版更新日志、窗内实时下载进度条与取消/重试）\n2. 顶部状态栏「更新 HH:mm:ss」改为「检测同步 HH:mm:ss」，避免与检查更新混淆"
 }

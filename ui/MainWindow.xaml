@@ -291,7 +291,7 @@
                             </StackPanel>
 
                             <TextBlock x:Name="TxtHeroSub"
-                                       Text="默认承载：检测中 · 电话簿：未读到 · 更新 --:--:--"
+                                       Text="默认承载：检测中 · 电话簿：未读到 · 检测同步 --:--:--"
                                        FontSize="12"
                                        Margin="0,5,0,0"
                                        TextTrimming="CharacterEllipsis"

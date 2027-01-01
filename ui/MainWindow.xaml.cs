@@ -1056,7 +1056,7 @@ public partial class MainWindow : Window
 
         TxtHeroTitle.Text = heroTitle;
         SetBadge(HeroBadgeBorder, TxtHeroBadge, heroBadge, heroTone);
-        TxtHeroSub.Text = $"默认承载：{TranslatePath(s)} · 电话簿：{parkLabel}{probeStr}{sniStr} · 更新 {s.LastCheckedAt}";
+        TxtHeroSub.Text = $"默认承载：{TranslatePath(s)} · 电话簿：{parkLabel}{probeStr}{sniStr} · 检测同步 {s.LastCheckedAt}";
 
         // Active-route subtle border + top sheen bar on KPI cards
         var defaultCardStroke = (Brush)FindResource("CardStrokeColorDefaultBrush");
@@ -1550,15 +1550,7 @@ public partial class MainWindow : Window
             // Avoid blocking off-screen automated render/smoke tests
             if (!IsVisible || Left < -5000 || Top < -5000) return;
 
-            string notesSummary = FormatUpdateNotesSummary(check.Notes);
-            string notesBlock = string.IsNullOrEmpty(notesSummary) ? string.Empty : $"\n\n更新内容：\n{notesSummary}";
-            string prompt = $"检测到新版本 v{check.LatestVersion}（当前版本 v{check.CurrentVersion}）。{notesBlock}\n\n是否立即下载更新并自动重启？";
-
-            var choice = MessageBox.Show(this, prompt, "发现新版本", MessageBoxButton.YesNo, MessageBoxImage.Information);
-            if (choice == MessageBoxResult.Yes && !_reallyExiting && !_updateCheckBusy)
-            {
-                await DownloadAndApplyUpdateAsync(check);
-            }
+            await PresentUpdateDialogAsync(check);
         }
         catch { }
     }
@@ -1615,36 +1607,25 @@ public partial class MainWindow : Window
             if (!_reallyExiting) BtnCheckUpdate.IsEnabled = true;
         }
 
-        await DownloadAndApplyUpdateAsync(check);
+        await PresentUpdateDialogAsync(check);
     }
 
-    private async Task DownloadAndApplyUpdateAsync(UpdateInfo check)
+    private async Task PresentUpdateDialogAsync(UpdateInfo check)
     {
         if (_updateCheckBusy || _reallyExiting || !check.HasUpdate || string.IsNullOrEmpty(check.LatestVersion)) return;
         _updateCheckBusy = true;
         BtnCheckUpdate.IsEnabled = false;
         try
         {
-            UpdateDownloadOutcome dl;
-            using (BeginActionBusy($"正在下载更新 v{check.LatestVersion}…"))
+            var dlg = new UpdateDialog(check, _isDark, _backdropIndex, msg => Dispatcher.BeginInvoke(() => EmitLog(msg, LogLevel.Highlight)))
             {
-                EmitLog($"发现新版本 v{check.LatestVersion}（当前 v{check.CurrentVersion}，来源：{check.SourceName}），开始自动下载…", LogLevel.Highlight);
-                dl = await UpdateService.DownloadAsync(check, msg =>
-                {
-                    Dispatcher.BeginInvoke(() =>
-                    {
-                        if (_actionBusyCount > 0) TxtBusy.Text = msg;
-                    });
-                });
-            }
+                Owner = this
+            };
 
-            if (string.IsNullOrEmpty(dl.FilePath))
-            {
-                string err = string.IsNullOrEmpty(dl.Error) ? "未知错误" : dl.Error;
-                EmitLog($"更新下载失败：{err}", LogLevel.Error);
-                ShowToast("更新下载失败", "所有下载源均失败，详见运行日志", ControlAppearance.Danger, SymbolRegular.ErrorCircle20, 4);
+            bool? accepted = dlg.ShowDialog();
+            var dl = dlg.DownloadOutcome;
+            if (accepted != true || dl == null || string.IsNullOrEmpty(dl.FilePath))
                 return;
-            }
 
             string? targetExe = UpdateService.ResolveTargetExePath();
             if (string.IsNullOrEmpty(targetExe))
@@ -1655,7 +1636,7 @@ public partial class MainWindow : Window
             }
 
             EmitLog($"更新 v{check.LatestVersion} 已下载并通过校验（来源：{dl.SourceName}），准备自动替换并重启…", LogLevel.Success);
-            ShowToast("发现新版本", $"v{check.LatestVersion} 已下载，正在自动更新并重启", ControlAppearance.Info, SymbolRegular.ArrowDownload20, 3);
+            ShowToast("更新就绪", $"v{check.LatestVersion} 已校验通过，正在自动替换并重启", ControlAppearance.Info, SymbolRegular.ArrowDownload20, 3);
             _pendingUpdate = (dl.FilePath!, targetExe, check.LatestVersion!);
             await RunExitFlowAsync();
             if (!_reallyExiting)
