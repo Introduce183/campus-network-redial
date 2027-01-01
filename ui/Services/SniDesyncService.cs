@@ -105,25 +105,25 @@ public sealed class SniDesyncService : IDisposable
     private const int WinDivertLayerNetwork = 0;
     private const int WinDivertShutdownBoth = 3;
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, SetLastError = true)]
     private delegate IntPtr WinDivertOpenDelegate([MarshalAs(UnmanagedType.LPStr)] string filter, int layer, short priority, ulong flags);
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, SetLastError = true)]
     private delegate bool WinDivertRecvDelegate(IntPtr handle, byte[] pPacket, uint packetLen, out uint pRecvLen, ref WinDivertAddress pAddr);
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, SetLastError = true)]
     private delegate bool WinDivertSendDelegate(IntPtr handle, byte[] pPacket, uint packetLen, out uint pSendLen, ref WinDivertAddress pAddr);
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, SetLastError = true)]
     private delegate bool WinDivertShutdownDelegate(IntPtr handle, int how);
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, SetLastError = true)]
     private delegate bool WinDivertCloseDelegate(IntPtr handle);
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, SetLastError = true)]
     private delegate bool WinDivertHelperCalcChecksumsDelegate(byte[] pPacket, uint packetLen, ref WinDivertAddress pAddr, ulong flags);
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, SetLastError = true)]
     private delegate bool WinDivertHelperCompileFilterDelegate(
         [MarshalAs(UnmanagedType.LPStr)] string filter,
         int layer,
@@ -132,7 +132,7 @@ public sealed class SniDesyncService : IDisposable
         out IntPtr errorStr,
         out uint errorPos);
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, SetLastError = true)]
     private delegate bool WinDivertHelperEvalFilterDelegate(
         [MarshalAs(UnmanagedType.LPStr)] string filter,
         byte[] pPacket,
@@ -391,6 +391,7 @@ public sealed class SniDesyncService : IDisposable
         byte[] packet = new byte[65536];
         var addr = new WinDivertAddress();
         long lastUiNotifyTick = 0;
+        int consecutiveErr = 0;
 
         while (_running)
         {
@@ -398,11 +399,39 @@ public sealed class SniDesyncService : IDisposable
             if (!ok)
             {
                 int err = Marshal.GetLastWin32Error();
-                if (!_running || err == 995 || err == 6 || err == 10004)
-                    break; // Shutdown / closed handle
+                if (!_running || err == 995 || err == 6 || err == 10004 || err == 232)
+                    break; // Shutdown / closed / broken pipe handle
+
+                consecutiveErr++;
+                if (consecutiveErr >= 8)
+                {
+                    string detail = $"WinDivert 接收异常中断（Win32 错误码 {err}），已自动停止 SNI 分片。";
+                    Volatile.Write(ref _lastError, detail);
+                    bool shouldClose = false;
+                    lock (_stateLock)
+                    {
+                        if (_handle == handle)
+                        {
+                            _running = false;
+                            _handle = InvalidHandle;
+                            _worker = null;
+                            shouldClose = true;
+                        }
+                    }
+                    if (shouldClose)
+                    {
+                        try { api.Shutdown(handle, WinDivertShutdownBoth); } catch { }
+                        try { api.Close(handle); } catch { }
+                    }
+                    Emit(detail, LogLevel.Error);
+                    StateChanged?.Invoke();
+                    break;
+                }
+                Thread.Sleep(20);
                 continue;
             }
 
+            consecutiveErr = 0;
             if (recvLen == 0) continue;
 
             Interlocked.Increment(ref _totalMatched);
@@ -494,17 +523,32 @@ public sealed class SniDesyncService : IDisposable
 
         if (dstPort == 443)
         {
-            if (!TryExtractTlsSni(payload, out string host, out int sniOff, out int sniLen))
-                return false;
-            if (!ShouldDesyncHost(host, scope))
-                return false;
+            if (TryExtractTlsSni(payload, out string host, out int sniOff, out int sniLen))
+            {
+                if (!ShouldDesyncHost(host, scope))
+                    return false;
 
-            matchedHost = host;
-            split1 = 1;
-            split2 = sniOff + Math.Max(1, sniLen / 2);
-            if (split2 <= split1 || split2 >= payloadLen) return false;
-            // Reverse order (multidisorder: seg2, seg1, seg0) matches router zapret's proven Xidian desync strategy
-            reverseOrder = true;
+                matchedHost = host;
+                split1 = 1;
+                split2 = sniOff + Math.Max(1, sniLen / 2);
+                if (split2 <= split1 || split2 >= payloadLen) return false;
+                // Reverse order (multidisorder: seg2, seg1, seg0) matches router zapret's proven Xidian desync strategy
+                reverseOrder = true;
+            }
+            else if (scope == SniScope.AllExceptExcluded && IsTruncatedMultiSegmentClientHello(payload))
+            {
+                // Post-quantum TLS (e.g. Chrome/Edge X25519MLKEM768) ClientHello > MSS where SNI lands in TCP seg 2:
+                // splitting the TLS record header in disorder breaks stateful DPI handshake anchoring with 0% bulk overhead.
+                matchedHost = "(pq-tls)";
+                split1 = 1;
+                split2 = Math.Min(16, payloadLen - 1);
+                if (split2 <= split1 || split2 >= payloadLen) return false;
+                reverseOrder = true;
+            }
+            else
+            {
+                return false;
+            }
         }
         else if (dstPort == 80)
         {
@@ -656,6 +700,14 @@ public sealed class SniDesyncService : IDisposable
         }
 
         return false;
+    }
+
+    public static bool IsTruncatedMultiSegmentClientHello(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 43) return false;
+        if (payload[0] != 0x16 || payload[1] != 0x03 || payload[5] != 0x01) return false;
+        int recordLen = BinaryPrimitives.ReadUInt16BigEndian(payload.Slice(3, 2));
+        return recordLen >= 512 && 5 + recordLen > payload.Length;
     }
 
     public static bool TryExtractHttpHost(ReadOnlySpan<byte> payload, out string hostname, out int hostOffset, out int hostLength)

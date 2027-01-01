@@ -156,9 +156,11 @@ public sealed class NativeNetworkStatusService
         }
         snap.ParkSwitch = parkVal;
 
-        // Find Wi-Fi adapter (prefer Status == Up)
+        // Find primary physical Wi-Fi adapter (exclude "Microsoft Wi-Fi Direct Virtual Adapter" / "本地连接* N")
         var wifiCandidates = nics.Where(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211).ToList();
-        NetworkInterface? wifi = wifiCandidates.FirstOrDefault(n => n.OperationalStatus == OperationalStatus.Up)
+        NetworkInterface? wifi = wifiCandidates.FirstOrDefault(n => !IsVirtualWifiAdapter(n) && n.OperationalStatus == OperationalStatus.Up)
+                                 ?? wifiCandidates.FirstOrDefault(n => !IsVirtualWifiAdapter(n))
+                                 ?? wifiCandidates.FirstOrDefault(n => n.OperationalStatus == OperationalStatus.Up)
                                  ?? wifiCandidates.FirstOrDefault();
 
         uint? wifiIfIdx = null;
@@ -249,6 +251,12 @@ public sealed class NativeNetworkStatusService
         }
         return false;
     }
+
+    private static bool IsVirtualWifiAdapter(NetworkInterface n) =>
+        n.Description.Contains("Wi-Fi Direct", StringComparison.OrdinalIgnoreCase) ||
+        n.Description.Contains("Virtual", StringComparison.OrdinalIgnoreCase) ||
+        n.Name.StartsWith("本地连接*", StringComparison.OrdinalIgnoreCase) ||
+        n.Name.StartsWith("Local Area Connection*", StringComparison.OrdinalIgnoreCase);
 
     private static IPv4InterfaceProperties? SafeGetIpv4Props(IPInterfaceProperties props)
     {

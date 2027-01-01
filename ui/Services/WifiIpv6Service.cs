@@ -53,11 +53,19 @@ public static class WifiIpv6Service
         NetworkInterface? wifi = null;
         try
         {
-            var all = NetworkInterface.GetAllNetworkInterfaces();
-            wifi = all.FirstOrDefault(n =>
-                       n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 &&
-                       n.OperationalStatus == OperationalStatus.Up)
-                   ?? all.FirstOrDefault(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211);
+            var all = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
+                .ToList();
+            static bool IsVirtual(NetworkInterface n) =>
+                n.Description.Contains("Wi-Fi Direct", StringComparison.OrdinalIgnoreCase) ||
+                n.Description.Contains("Virtual", StringComparison.OrdinalIgnoreCase) ||
+                n.Name.StartsWith("本地连接*", StringComparison.OrdinalIgnoreCase) ||
+                n.Name.StartsWith("Local Area Connection*", StringComparison.OrdinalIgnoreCase);
+
+            wifi = all.FirstOrDefault(n => !IsVirtual(n) && n.OperationalStatus == OperationalStatus.Up)
+                   ?? all.FirstOrDefault(n => !IsVirtual(n))
+                   ?? all.FirstOrDefault(n => n.OperationalStatus == OperationalStatus.Up)
+                   ?? all.FirstOrDefault();
         }
         catch { }
 

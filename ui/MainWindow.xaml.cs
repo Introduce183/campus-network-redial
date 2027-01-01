@@ -1689,16 +1689,18 @@ public partial class MainWindow : Window
 
         bool mgrRunning = _host.TestManagerRunning();
         bool redialRunning = _host.TestRedialRunning();
+        bool sniRunning = _sni.IsRunning;
         await RefreshStatusAsync(forceWifiPing: false);
 
-        if (mgrRunning || redialRunning)
+        if (mgrRunning || redialRunning || sniRunning)
         {
             var active = new List<string>();
             if (mgrRunning) active.Add("游戏模式");
             if (redialRunning) active.Add("重拨模式");
+            if (sniRunning) active.Add("SNI 分片");
             string msg = _pendingUpdate != null
-                ? $"发现新版本 v{_pendingUpdate.Value.Version}。确定更新并重启吗？正在运行的 {string.Join(" 和 ", active)} 会一起停掉，并在退出前确保电话簿恢复为拨号优先。"
-                : $"确定退出吗？正在运行的 {string.Join(" 和 ", active)} 会一起停掉，并在退出前确保电话簿恢复为拨号优先。";
+                ? $"发现新版本 v{_pendingUpdate.Value.Version}。确定更新并重启吗？正在运行的 {string.Join("、", active)} 会一起停掉，并在退出前确保电话簿恢复为拨号优先。"
+                : $"确定退出吗？正在运行的 {string.Join("、", active)} 会一起停掉，并在退出前确保电话簿恢复为拨号优先。";
             string title = _pendingUpdate != null ? "更新并重启确认" : "退出确认";
             if (MessageBox.Show(this, msg, title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
@@ -1788,6 +1790,18 @@ public partial class MainWindow : Window
             e.Cancel = true;
             _ = RunExitFlowAsync();
             return;
+        }
+
+        if (_sni.IsRunning)
+        {
+            var confirm = MessageBox.Show(this,
+                "SNI 分片加速正在运行中，关闭窗口将同时停止 SNI 分片并释放驱动。\n确定退出吗？",
+                "SNI 分片运行中", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes)
+            {
+                e.Cancel = true;
+                return;
+            }
         }
 
         _timer.Stop();

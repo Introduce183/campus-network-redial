@@ -1,9 +1,9 @@
 {
-  "version": "2.1.0",
-  "tag": "v2.1.0",
+  "version": "2.1.1",
+  "tag": "v2.1.1",
   "asset": "CampusNetwork.exe",
-  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.1.0/CampusNetwork.exe",
-  "size": 8455548,
-  "sha256": "cb9d1fcc97fa2d787aaf9dc572fffd58b6b9797b6aabf3c77de589ceac3f6db2",
-  "notes": "1. 新增「WiFi 模式 (beta)」：支持原生 IPv6 自动检测与一键启用 + 内嵌 WinDivert 2.2.2 零降速 SNI 分片备用\n2. 新增每次启动自动检测更新，发现新版本弹窗提示一键更新\n3. 出口检测原生识别 Wi-Fi SSID，自动区分「校园网 Wi-Fi」与「Wi-Fi 热点」\n4. 全新分层窗体三态材质「磨砂 / 半透明 / 不透明云母」与全界面高对比文字"
+  "url": "https://github.com/Introduce183/campus-network-redial/releases/download/v2.1.1/CampusNetwork.exe",
+  "size": 8459644,
+  "sha256": "9ff6898206629682fe9787991a8499a6da860a91d49ffa05813e2df82213cb4c",
+  "notes": "1. 修复 WinDivert 原生错误码（SetLastError=true）与接收异常防空转保护\n2. 补齐全域名模式 Chrome/Edge 后量子 TLS（X25519MLKEM768）跨包分片支持\n3. 新增开启 SNI 分片时的关窗 / 退出确认提醒\n4. 修复未连 Wi-Fi 时误选中虚拟网卡「本地连接* 1」的问题"
 }
